@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/lean-avocado.png" width="84" alt="Lean 牛油果图标"></p>
 <h1 align="center">Lean · 饮食与运动手记</h1>
-<p align="center">在 Windows 桌面记录每一餐、运动和体重。无需注册，支持离线使用。</p>
-<p align="center"><a href="#从源码运行">从源码运行</a> · <a href="#数据与备份">数据与备份</a> · <a href="#测试与打包">测试与打包</a> · <a href="LICENSE">MIT</a></p>
+<p align="center">在 Windows 和 Android 上记录饮食、运动、体重和动态。无需注册，支持离线使用。</p>
+<p align="center"><a href="#从源码运行">从源码运行</a> · <a href="#数据与备份">数据与备份</a> · <a href="#测试与打包">测试与打包</a> · <a href="android/README.md">Android 构建</a> · <a href="LICENSE">MIT</a></p>
 
 ![今日记录页面，展示剩余预算、营养进度和分餐记录](docs/today.png)
 
@@ -22,7 +22,14 @@
 
 截图均使用虚构记录。开源版随附 335 项食物，涵盖基础食材、家常菜、两广菜和烧烤等。可在「设置 → 食物与运动」中补充自己的食物。估算值仅供记录参考，详见[数据与第三方组件说明](NOTICE.md)。
 
+## 下载
+
+- [Android 公开版 APK](downloads/Lean-1.5.14-Android-v6-public.apk)（Android 8.0+，SHA-256：`1454a5e961e3094da7e1fb608b337a5c248d7700b7aa223503398feb91afa13e`）。
+- Windows：见 [Releases](https://github.com/chenmq-cook/Lean/releases) 或按下文从源码打包，下载时请核对版本号。
+
 ## 从源码运行
+
+### Windows
 
 在 Windows 上安装 Node.js 和 pnpm。本项目使用 Node.js 26、pnpm 11 和 Electron 45 验证。在仓库根目录打开 PowerShell，依次运行以下命令。
 
@@ -34,6 +41,10 @@ pnpm start
 
 首次准备 Electron 运行时需要联网。如果窗口启动后立即退出，请参考 [Windows 启动排查](docs/windows.md)。开发模式默认使用独立的 Lean-Dev 目录，打开后不会自动加载安装版的个人记录。
 
+### Android
+
+Android 版支持 Android 8.0 及以上。构建步骤、SDK 要求与签名说明见 [Android 构建文档](android/README.md)。两个平台均内置相同的公开食物与运动参考数据。
+
 ## 数据与备份
 
 | 使用方式 | 默认数据目录 |
@@ -41,7 +52,9 @@ pnpm start
 | 安装版 | `%APPDATA%\Lean` |
 | 源码开发模式 | `%APPDATA%\Lean-Dev` |
 
-点击侧栏下方的「数据文件位置」可确认实际路径。记录保存在 `data.json`，附图保存在同级 `images` 文件夹。应用支持本地快照、带图备份及 CSV 导出。CSV 适合表格分析，完整迁移请使用带图备份。
+点击侧栏下方的「数据文件位置」可确认实际路径。记录保存在 `data.json`，附图保存在同级 `images` 文件夹。应用支持本地快照、带图 JSON 备份和 CSV 表格。两端的「设置 → 数据备份」都优先展示带图 JSON；在 Windows 上可直接选择保存位置，无需先设置云盘目录。CSV 不含附图，不能用于恢复。
+
+从 Windows 迁移到 Android 时，把带图 JSON 传到手机，在「设置 → 数据备份」点「合并备份」并选文件。Android 会保留已有记录、添加备份里的新记录；同一条记录冲突时以手机为准。Windows 保留原有的恢复流程，恢复前请另存当前数据。
 
 升级前先保存并退出 Lean，将整个数据目录复制到其他位置，再运行新版安装程序。更新后核对记录和附图。使用云盘同步时，请妥善设置备份目录的访问权限。
 
@@ -61,7 +74,8 @@ pnpm run build:win
 | --- | --- |
 | `main.js`、`preload.js` | 桌面窗口、数据读写、备份和界面通信 |
 | `renderer/` | 页面、样式、营养计算、图表和交互 |
-| `data/` | 随应用分发的食物与运动目录 |
+| `data/` | 两端共用的公开食物与运动目录 |
+| `android/` | Android 外壳、移动界面、构建脚本及测试 |
 | `dev/`、`setup.nsi` | 测试、Windows 构建脚本和安装向导 |
 
 ## 参与贡献

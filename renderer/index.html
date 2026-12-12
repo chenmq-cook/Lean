@@ -318,8 +318,12 @@
         <div class="settings-group" aria-label="数据备份" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="field">
-            <div><label>导出数据</label><div class="sub">全部饮食、运动、体重记录存成 CSV</div></div>
-            <button class="ghost-btn" id="exportCsv">导出 CSV</button>
+            <div><label>完整备份（含照片）</label><div class="sub">包含记录、个人资料和关联照片，可在手机或电脑上恢复。</div></div>
+            <button class="primary" id="exportBackup">导出完整备份（JSON）</button>
+          </div>
+          <div class="field">
+            <div><label>饮食、运动和体重表格</label><div class="sub">用 Excel 打开，不含照片，不能用于恢复。</div></div>
+            <button class="ghost-btn" id="exportCsv">导出表格（CSV）</button>
           </div>
         </div>
         <div class="card" style="padding:4px 20px">

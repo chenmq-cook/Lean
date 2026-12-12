@@ -1,0 +1,36 @@
+/* Birthday picker. No editable controls: selecting a date never needs an IME. */
+.settings-group[aria-label="个人资料"] .field { padding-block:10px; }
+.field #sBirthday { flex:0 0 auto; width:auto; min-width:max(33%,8.8rem); padding:8px 10px; font-variant-numeric:tabular-nums; }
+#sBirthday .lean-picker-caret svg { width:17px; height:17px; }
+#sAge:disabled { background:transparent; color:var(--ink); -webkit-text-fill-color:var(--ink); opacity:1; }
+#birthdayPicker { z-index:90; }
+#birthdayPicker .birth-body { max-height:93vh; max-height:93dvh; padding:6px calc(var(--sr) + 16px) calc(12px + var(--sb)) calc(var(--sl) + 16px); overflow:hidden; }
+.birth-body header { padding-inline-start:4px; margin:0; }
+#birthCancel, #birthEarlier, #birthLater { display:grid; place-items:center; width:44px; height:44px; color:var(--text-2); padding:0; }
+#birthCancel { margin-right:-7px; }
+.birth-scroll { overflow:auto; min-height:0; overscroll-behavior:contain; padding:4px; }
+.birth-body .birth-steps { display:grid; grid-template-columns:1.35fr 1fr 1fr; gap:6px; }
+.birth-steps button, #birthOptions button { color:var(--ink); text-align:center; padding:4px 0; border-radius:11px; font-size:1rem; line-height:1.3; min-width:0; }
+.birth-steps button {background:var(--field-bg); font-size:.95rem;}
+.birth-steps button[aria-pressed=true] { background:var(--soft); font-weight:650; color:var(--accent); }
+#birthPages { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-block:5px 1px; font-weight:550; color:var(--text-2); }
+#birthOptions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:4px 0; gap:3px 2px; }
+#birthOptions[data-part="1"] { grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:12px; }
+#birthOptions[data-part="1"] button {min-height:52px;}
+#birthOptions[data-part="2"] { grid-template-columns:repeat(6,minmax(0,1fr)); margin-top:12px; }
+#birthOptions button[aria-pressed=true] { background:var(--accent); color:var(--card); font-weight:650; }
+#birthOptions button:active:not(:disabled) {background:var(--soft); color:var(--ink);}
+.birth-body button:disabled {opacity:.45;}
+.birth-body footer {display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 2px 0; border-top:1px solid var(--line);}
+#birthPreview { font-size:.86rem; line-height:1.45; color:var(--text-2); margin-right:auto; }
+#birthClear {color:var(--text-2); font-size:.9rem; padding:2px 5px; min-width:44px; text-align:center;}
+#birthApply {border-radius:12px; background:var(--accent); color:var(--card); font-size:1rem; text-align:center; padding:7px 22px; min-height:46px;font-weight:600;}
+@media(max-height:500px) {
+ #birthdayPicker .birth-body { max-height:97vh; max-height:97dvh; padding-bottom:calc(5px + var(--sb));}
+ .birth-body footer { padding-top:4px; }
+}
+@media(max-width:355px) {
+ .field #sBirthday { min-width:8.2rem; padding-inline:8px; font-size:.92rem; }
+ #birthdayPicker .birth-body {padding-inline:calc(var(--sl) + 10px) calc(var(--sr) + 10px);}
+}
+

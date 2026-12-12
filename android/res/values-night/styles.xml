@@ -1,0 +1,11 @@
+<resources>
+    <style name="LeanTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#B5DFA8</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#111D18</item>
+        <item name="android:navigationBarColor">#1B2B23</item>
+        <item name="android:windowBackground">#111D18</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

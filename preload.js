@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('lean', {
   exportCsv: (csv, name) => ipcRenderer.invoke('data:export', csv, name),
   backupInfo: () => ipcRenderer.invoke('backup:info'),
   chooseBackupDir: () => ipcRenderer.invoke('backup:chooseDir'),
+  exportBackup: () => ipcRenderer.invoke('backup:export'),
   backupNow: () => ipcRenderer.invoke('backup:now'),
   listBackups: () => ipcRenderer.invoke('backup:list'),
   pickBackup: () => ipcRenderer.invoke('backup:pick'),

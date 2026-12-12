@@ -389,18 +389,31 @@ function renderChips() {
 
 /* ---------------- 常吃 ---------------- */
 
+// 兼容旧品牌名称，保留历史记录与同名自建食物。
+let foodNames
+function foodName(name) {
+  if (!foodNames) {
+    foodNames = new Map()
+    for (const f of foods) for (const old of f.legacy || []) foodNames.set(old, f.n)
+    for (const f of foods) foodNames.delete(f.n)
+  }
+  return foodNames.has(name) && !state.customFoods.some(f => f.n === name) ? foodNames.get(name) : name
+}
+
 function favItem(name) {
-  return foods.find((f) => f.n === name) || state.customFoods.find((f) => f.n === name) || null
+  name = foodName(name)
+  const own = state.customFoods.find(f => f.n === name)
+  return own ? { ...own, custom: true } : foods.find(f => f.n === name) || null
 }
 
 function isFav(name) {
-  return (state.favorites || []).indexOf(name) >= 0
+  return (state.favorites || []).some(n => foodName(n) === foodName(name))
 }
 
 function toggleFav(name) {
   if (!Array.isArray(state.favorites)) state.favorites = []
-  const i = state.favorites.indexOf(name)
-  if (i >= 0) state.favorites.splice(i, 1)
+  const i = state.favorites.findIndex(n => foodName(n) === foodName(name))
+  if (i >= 0) state.favorites = state.favorites.filter(n => foodName(n) !== foodName(name))
   else state.favorites.push(name)
   save()
   renderFavs()
@@ -1674,7 +1687,9 @@ function deleteCustomEx() {
 
 function allFoods() {
   const custom = state.customFoods.map((f) => ({ ...f, custom: true }))
-  const builtin = foods.map((f) => ({ ...f, custom: false }))
+  // 同名时保留个人配方，删除自建项后才重新显示库内版本。
+  const names = new Set(custom.map(f => f.n))
+  const builtin = foods.filter(f => !names.has(f.n)).map(f => ({ ...f, custom: false }))
   return [...custom, ...builtin]
 }
 
@@ -1846,8 +1861,9 @@ function recentFoodMap() {
   const map = new Map()
   for (const m of state.meals) {
     const t = m.ts || 0
-    const old = map.get(m.name)
-    if (old === undefined || t > old) map.set(m.name, t)
+    const key = foodName(m.name)
+    const old = map.get(key)
+    if (old === undefined || t > old) map.set(key, t)
   }
   return map
 }
@@ -1891,22 +1907,41 @@ function renderRecentStrip() {
   box.style.display = ''
 }
 
-function renderResults(q) {
+function foodKey(text) {
+  return text.toLowerCase().replace(/kcoffee|肯悦咖啡/g,'肯悦').replace(/kfc|肯记|肯爷爷/g,'肯德基')
+    .replace(/mcdonalds?|mcd|m记|麦记|麦当当/g,'麦当劳').replace(/[\s（）()·®]/g,'')
+}
+function renderResults(q, limit = 50) {
   const box = $('foodResults')
-  const term = q.trim().toLowerCase()
+  const term = foodKey(q)
   const pool = allFoods()
   const recent = recentFoodMap()
   const hit = (f) => recent.get(f.n)
   renderRecentStrip()
   let list
   if (term) {
-    list = pool.filter((f) => (f.n + ' ' + (f.brand || '')).toLowerCase().includes(term))
-    const rank = (f) => {
-      const n = f.n.toLowerCase()
-      if (n === term) return 0
-      if (n.startsWith(term)) return 1
-      return 2
-    }
+    const tokens = q.trim().split(/\s+/).map(foodKey).filter(Boolean)
+    const ranks = new Map()
+    list = pool.filter(f => {
+      const name = foodKey(f.n)
+      const bare = f.brand && name.startsWith(f.brand) ? name.slice(f.brand.length) : name
+      const words = [name, bare, ...(f.alias || []).map(foodKey)]
+      if (f.brand) {
+        words.push(foodKey(f.brand), foodKey(f.cat || ''))
+        if (f.cat === '肯悦咖啡') words.push('肯悦', 'kcoffee', '咖啡')
+        if (/帕尼尼|烧饼|麦满分|粥|油条|贝果/.test(name)) words.push('早餐')
+        if (name.includes('奶铁')) words.push(bare.replace('奶铁','拿铁'))
+        if (name.includes('kpro')) words.push('肯律')
+        if (name.includes('鸡翅') || name.includes('烤翅')) words.push('鸡翅')
+      }
+      const brand = foodKey(f.brand || '')
+      const matches = t => words.some(w => w.includes(t)) ||
+        [brand, f.cat === '肯悦咖啡' ? '肯悦' : ''].some(p => p && t.startsWith(p) && words.some(w => w.includes(t.slice(p.length))))
+      if (!matches(term) && !tokens.every(matches)) return false
+      ranks.set(f, name === term ? 0 : bare === term || name.startsWith(term) ? 1 : bare.startsWith(term) ? 2 : name.includes(term) ? 3 : 4)
+      return true
+    })
+    const rank = f => ranks.get(f)
     // 名字匹配程度优先，同档里最近吃过的排前面
     list.sort((a, b) => rank(a) - rank(b) || (hit(b) || 0) - (hit(a) || 0) || a.n.length - b.n.length || a.n.localeCompare(b.n))
   } else {
@@ -1917,7 +1952,7 @@ function renderResults(q) {
     list = [...new Set(list)]
   }
   const total = term ? list.length : 0
-  list = list.slice(0, 50)
+  list = list.slice(0, limit)
 
   box.innerHTML = ''
   if (!list.length) {
@@ -1932,17 +1967,23 @@ function renderResults(q) {
       : f.per
         ? (f.g > 0 ? `· 1${f.u || '份'}≈${f.g}g` : `· 1${f.u || '份'}`)
         : (f.u && f.u !== 'g' && f.g ? `· 1${f.u}≈${f.g}g` : '/ 100g')
-    const tags = `${f.custom ? '<span class="badge mineb">我的</span>' : ''}${isFav(f.n) ? '<span class="badge favb">常吃</span>' : ''}${!f.custom && hit(f) ? '<span class="badge eatenb">吃过</span>' : ''}`
+    const tags = `${f.level ? `<span class="badge eatenb">${escapeHtml(f.level)}</span>` : ""}${f.custom ? '<span class="badge mineb">我的</span>' : ''}${isFav(f.n) ? '<span class="badge favb">常吃</span>' : ''}${!f.custom && hit(f) ? '<span class="badge eatenb">吃过</span>' : ''}`
     row.innerHTML = `<span>${escapeHtml(f.n)}${tags}</span>
       <span class="r-k">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p} ${per}</span>`
     row.onclick = () => selectFood(f)
     box.appendChild(row)
   }
   if (total > list.length) {
-    const more = document.createElement('div')
-    more.className = 'empty'
+    const more = document.createElement('button')
+    more.type = 'button'
+    more.className = 'ghost-btn'
     more.style.padding = '10px 0 2px'
-    more.textContent = `还有 ${total - list.length} 条，输入更具体的词能缩小范围`
+    more.textContent = '查看更多（剩余 ' + (total - list.length) + ' 条）'
+    more.onclick = () => {
+      const top = box.scrollTop
+      renderResults(q, limit + 50)
+      box.scrollTop = top
+    }
     box.appendChild(more)
   }
 }
@@ -1982,7 +2023,7 @@ function selectFood(f) {
   const options = f.custom ? [0.5, 1, 2] : f.per ? [1, 2, 3] : [...new Set([100, portion, portion * 2])]
   for (const g of options) {
     const b = document.createElement('button')
-    b.textContent = f.custom ? `${g}份` : f.per ? `${g}${f.u || '份'}` : f.u && g === portion ? `1${f.u} ${g}g` : `${g}g`
+    b.textContent = f.custom ? `${g}份` : f.per ? `${g}${f.u || '份'}` : f.u && f.u !== 'g' && g === portion ? `1${f.u} ${g}g` : `${g}g`
     b.onclick = () => { $('dGrams').value = g; updateDetailCalc() }
     quick.appendChild(b)
   }
@@ -2209,7 +2250,7 @@ function confirmAdd() {
 function rememberFood(name, kcal, carbs, fat, protein) {
   const clean = name.trim()
   if (!clean) return
-  if (foods.some((f) => f.n === clean)) return
+  if (foods.some(f => f.n === clean) && !state.customFoods.some(f => f.n === clean)) return
   const existing = state.customFoods.find((f) => f.n === clean)
   if (existing) {
     Object.assign(existing, { k: Math.round(kcal), c: round1(carbs), f: round1(fat), p: round1(protein) })
@@ -2899,6 +2940,21 @@ function bind() {
     toast(path)
   }
 
+  $('exportBackup').onclick = async () => {
+    const button = $('exportBackup')
+    button.disabled = true
+    try {
+      if (!await saveNow(true)) return toast('当前修改未保存，请先重试')
+      const result = await window.lean.exportBackup()
+      if (result.canceled) return toast('已取消导出')
+      toast(result.ok ? '完整备份已导出到 ' + result.path : result.error || '导出失败')
+    } catch (err) {
+      toast(err.message || '导出失败')
+    } finally {
+      button.disabled = false
+    }
+  }
+
   $('exportCsv').onclick = async () => {
     const file = await window.lean.exportCsv(buildCsv(), `lean-${todayKey()}.csv`)
     toast(file ? `已导出到 ${file}` : '已取消导出')
@@ -3115,8 +3171,17 @@ let bootOk = false
 async function boot() {
   viewDate = todayKey()
   foods = await window.lean.loadFoods()
+  foodNames = null
   exerciseLib = await window.lean.loadExercises()
   const loaded = await window.lean.loadData()
+  if (loaded?.backupFailed) {
+    document.querySelector('.app').hidden = true
+    $('recoveryPanel').hidden = false
+    $('recoveryHeading').textContent = '旧记录尚未备份，升级已暂停'
+    $('recoveryMessage').textContent = '原记录未改动。请检查磁盘空间和记录目录的写入权限后重启 Lean。'
+    $('recoverRecords').hidden = true
+    return
+  }
   if (loaded?.upgradeRequired || loaded?.recoveryRequired) {
     document.querySelector('.app').hidden = true
     $('recoveryPanel').hidden = false

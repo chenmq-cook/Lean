@@ -1,0 +1,64 @@
+/* Let WebView handle focus and modal isolation; render the sheet in Lean's own palette. */
+#sActivity[hidden], #sSex[hidden], .lean-picker:not([open]) { display:none !important; }
+.lean-picker-trigger {
+  display:inline-flex; align-items:center; justify-content:space-between; gap:8px; 
+  min-height:44px; background:var(--card); border:1px solid var(--line-strong); 
+  color:var(--text); border-radius:11px; padding:9px 12px;
+}
+.lean-picker-trigger svg, .lean-picker svg {
+  display:block; width:20px; height:20px;
+  stroke:currentColor; stroke-width:1.75; fill:none; stroke-linecap:round; stroke-linejoin:round;
+}
+.lean-picker-caret { color:var(--text-3); }
+.lean-picker-label { white-space:nowrap; }
+@media (max-width:370px) {
+  .field .lean-picker-trigger { gap:3px; padding-inline:8px; }
+  .lean-picker-trigger .lean-picker-caret svg { width:16px; height:16px; }
+}
+dialog.lean-picker {
+  position:fixed; inset:auto 0 0; margin:0 auto;
+  width:100%; max-width:520px; height:auto; max-height:none;
+  min-width:0; overflow:visible; border:0; padding:0;
+  background:transparent; color:var(--text);
+}
+.lean-picker::backdrop { background:rgba(13,30,22,.40); }
+.lean-picker-body {
+  display:flex; flex-direction:column;
+  background:var(--card); border-radius:22px 22px 0 0;
+  padding:6px calc(14px + var(--sr,0px)) calc(14px + var(--sb,0px)) calc(14px + var(--sl,0px));
+  max-height:88vh; max-height:88dvh;
+  box-shadow:0 -7px 40px rgba(14,38,24,.1);
+}
+.lean-picker-body header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 0 0 10px; min-height:48px; flex:none; margin-bottom:3px;
+}
+.lean-picker-body h2 { color:var(--text); font-size:16px; line-height:1.4; font-weight:650; }
+.lean-picker-body button {
+  color:var(--text); background:transparent; border:0; text-align:start; font-family:inherit;
+}
+.lean-picker-body #pickerClose {
+  min-width:44px; min-height:44px; display:grid; place-items:center; border-radius:50%;
+  color:var(--text-3); padding:0;
+}
+.lean-picker-list {
+  min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px;
+  display:flex; flex-direction:column; gap:3px;
+}
+.lean-picker-option {
+  display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px;
+  width:100%; min-height:48px; border-radius:14px; padding:10px 13px;
+}
+.lean-picker-lines { display:grid; gap:2px; }
+.lean-picker-name { font-size:15px; font-weight:520; line-height:1.4; }
+.lean-picker-detail { font-size:12.5px; line-height:1.45; color:var(--text-3); }
+.lean-picker-option[aria-pressed="true"] { background:var(--soft); color:var(--ink); }
+.lean-picker-option[aria-pressed="true"] .lean-picker-name { font-weight:650; }
+.lean-picker-option[aria-pressed="true"] .lean-picker-detail { color:var(--ink); opacity:.87; }
+.lean-picker-check { color:var(--ink); }
+.lean-picker-check svg { width:22px; height:22px; stroke-width:2; }
+.lean-picker-option:active { background:var(--soft); }
+@media (prefers-reduced-motion:no-preference) {
+  .lean-picker[open] .lean-picker-body {animation:lean-picker-enter .16s ease-out both;}
+  @keyframes lean-picker-enter { from { opacity:.5; transform:translateY(16px) } }
+}

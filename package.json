@@ -1,7 +1,7 @@
 {
   "name": "lean",
   "productName": "Lean",
-  "version": "1.5.13",
+  "version": "1.5.14",
   "description": "热量、运动与体重记录",
   "main": "main.js",
   "scripts": {

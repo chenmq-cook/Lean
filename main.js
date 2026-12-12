@@ -224,6 +224,7 @@ function checkedData(value) {
   for (const k of ['meals','weights','exercises','feed','customFoods','customExercises']) {
     if (value[k] !== undefined && (!Array.isArray(value[k]) || value[k].some(row => !row || typeof row !== 'object' || Array.isArray(row)))) throw Error('记录格式异常：' + k)
   }
+  if (value.favorites !== undefined && !Array.isArray(value.favorites)) throw Error('常吃列表格式异常')
   return value
 }
 
@@ -231,7 +232,21 @@ function loadData() {
   const errors = []
   for (const [i, file] of [dataFile(), dataFile() + '.bak'].entries()) {
     try {
-      const data = checkedData(JSON.parse(fs.readFileSync(file, 'utf8')))
+      const raw = fs.readFileSync(file)
+      const data = checkedData(JSON.parse(raw.toString('utf8')))
+      if ((Number(data.version) || 1) < 3) {
+        // 以原始字节留档，重复启动不覆盖旧备份。1.3.2 的图片内嵌在 JSON 中。
+        try {
+          const hash = require('node:crypto').createHash('sha256').update(raw).digest('hex')
+          const backup = path.join(path.dirname(file), 'data-before-v3-' + hash + '.json')
+          if (!fs.existsSync(backup)) fs.writeFileSync(backup, raw, { flag: 'wx' })
+          if (!fs.readFileSync(backup).equals(raw)) throw Error('升级备份校验失败')
+        } catch (err) {
+          storageMode = 'recovery'
+          console.error('升级前备份失败', err.message)
+          return { backupFailed: true }
+        }
+      }
       storageMode = i ? 'fallback' : 'ready'
       return data
     } catch (err) {
@@ -543,6 +558,32 @@ ipcMain.handle('backup:chooseDir', async () => {
   const dir = filePaths[0]
   writeBackupCfg({ dir })
   return { ok: true, dir }
+})
+
+// 独立导出不改动云盘目录，也不参与按日覆盖的备份列表。
+ipcMain.handle('backup:export', async (event) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const day = new Date()
+    const ymd = [day.getFullYear(), String(day.getMonth()+1).padStart(2,'0'), String(day.getDate()).padStart(2,'0')].join('-')
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '导出完整备份（含照片）',
+      defaultPath: 'Lean-full-' + ymd + '.json',
+      filters: [{ name: 'Lean 完整备份', extensions: ['json'] }],
+      properties: ['showOverwriteConfirmation']
+    })
+    if (canceled || !filePath) return { canceled: true }
+    // 保护正在使用的记录、上一版和备份设置，包括符号链接或路径大小写差异。
+    const canonical = p => (fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p)).toLowerCase()
+    const target = canonical(filePath)
+    if ([dataFile(), dataFile() + '.bak', backupCfgFile()].some(p => canonical(p) === target))
+      throw Error('不能覆盖当前记录或备份设置，请另选位置')
+    if (!/[.]json$/i.test(filePath)) throw Error('请使用 .json 文件名')
+    if (fs.lstatSync(filePath + '.tmp', { throwIfNoEntry: false })) throw Error('同名临时文件已存在，请换一个文件名')
+    const data = checkedData(JSON.parse(fs.readFileSync(dataFile(), 'utf8')))
+    writeBundle(filePath, data)
+    return { ok: true, path: filePath }
+  } catch (err) { return { ok: false, error: err.message } }
 })
 
 ipcMain.handle('backup:now', () => {
