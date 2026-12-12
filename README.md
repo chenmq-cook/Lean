@@ -1,0 +1,71 @@
+<p align="center"><img src="assets/lean-avocado.png" width="84" alt="Lean 牛油果图标"></p>
+<h1 align="center">Lean · 饮食与运动手记</h1>
+<p align="center">在 Windows 桌面记录每一餐、运动和体重。无需注册，支持离线使用。</p>
+<p align="center"><a href="#从源码运行">从源码运行</a> · <a href="#数据与备份">数据与备份</a> · <a href="#测试与打包">测试与打包</a> · <a href="LICENSE">MIT</a></p>
+
+![今日记录页面，展示剩余预算、营养进度和分餐记录](docs/today.png)
+
+## 日常使用
+
+- **记一餐**　搜索食物，输入克数或份数，也可以手填营养数据、添加照片，将常吃的食物收藏起来。
+- **看预算**　查看已摄入、剩余热量和三大营养素。运动消耗按设置的比例计入当天预算，展开计算明细可核对。
+- **记体重**　选择日期补记体重，查看近期变化、目标距离和历史记录。
+- **回顾一段时间**　通过月历回到某一天，查看摄入与运动记录，用趋势图对照每日预算和体重变化。
+- **写动态**　用照片和短文保留当天的感受。
+
+<details>
+<summary>查看统计页截图</summary>
+
+![热量日历、本期小结与体重趋势](docs/stats.png)
+
+</details>
+
+截图均使用虚构记录。开源版随附 335 项食物，涵盖基础食材、家常菜、两广菜和烧烤等。可在「设置 → 食物与运动」中补充自己的食物。估算值仅供记录参考，详见[数据与第三方组件说明](NOTICE.md)。
+
+## 从源码运行
+
+在 Windows 上安装 Node.js 和 pnpm。本项目使用 Node.js 26、pnpm 11 和 Electron 45 验证。在仓库根目录打开 PowerShell，依次运行以下命令。
+
+```powershell
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm exec install-electron
+pnpm start
+```
+
+首次准备 Electron 运行时需要联网。如果窗口启动后立即退出，请参考 [Windows 启动排查](docs/windows.md)。开发模式默认使用独立的 Lean-Dev 目录，打开后不会自动加载安装版的个人记录。
+
+## 数据与备份
+
+| 使用方式 | 默认数据目录 |
+| --- | --- |
+| 安装版 | `%APPDATA%\Lean` |
+| 源码开发模式 | `%APPDATA%\Lean-Dev` |
+
+点击侧栏下方的「数据文件位置」可确认实际路径。记录保存在 `data.json`，附图保存在同级 `images` 文件夹。应用支持本地快照、带图备份及 CSV 导出。CSV 适合表格分析，完整迁移请使用带图备份。
+
+升级前先保存并退出 Lean，将整个数据目录复制到其他位置，再运行新版安装程序。更新后核对记录和附图。使用云盘同步时，请妥善设置备份目录的访问权限。
+
+## 测试与打包
+
+```powershell
+pnpm test
+pnpm run test:e2e
+pnpm run build:win
+```
+
+存储测试和界面测试使用临时数据。Windows 打包需要 NSIS 3，若安装在非默认位置，可将环境变量 `MAKENSIS` 设为 makensis.exe 的完整路径。生成的安装包和解压目录都位于 `dist/`，构建命令不会自动安装或上传。
+
+## 代码导览
+
+| 路径 | 用途 |
+| --- | --- |
+| `main.js`、`preload.js` | 桌面窗口、数据读写、备份和界面通信 |
+| `renderer/` | 页面、样式、营养计算、图表和交互 |
+| `data/` | 随应用分发的食物与运动目录 |
+| `dev/`、`setup.nsi` | 测试、Windows 构建脚本和安装向导 |
+
+## 参与贡献
+
+欢迎提交问题和改进建议。复现问题时请使用示例数据，分享截图前检查日期、体重、头像和本机路径。提交食物条目时请注明份量、计量单位、数值来源及再分发条件。
+
+本项目采用 [MIT 许可证](LICENSE)。
