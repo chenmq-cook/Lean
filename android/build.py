@@ -15,10 +15,10 @@ SDK = Path(os.getenv("ANDROID_HOME", "."))
 TOOLS = Path(os.getenv("BUILD_TOOLS", SDK / "build-tools/35.0.0"))
 PLATFORM = Path(os.getenv("PLATFORM_JAR", SDK / "platforms/android-35/android.jar"))
 DIST = Path(os.getenv("OUT_DIR", ROOT / "dist"))
-NAME = "Lean-1.5.14-Android-v6-public"
-# This release uses only the public catalogs. Never package an arbitrary local data directory.
+NAME = "Lean-1.5.15-Android"
+# This release uses only the reviewed built-in catalogs. Never package an arbitrary local data directory.
 CATALOGS = {
-    "foods": (335, "c186af26d648def1e0414e9c543cff45c4caa74bbc8dbf61bcc6615dc3be9387"),
+    "foods": (2526, "17b9d359bdcf2bba5a7fb5f14797873b5ec6c8f2b3b51e90968e9f7a1c1a762d"),
     "exercises": (34, "8e5b13702c7454c2394ebefba96fd8e1bd07c98c5f2968d3c0f92a902d50ea0c"),
 }
 RENDERER = (

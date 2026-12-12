@@ -3,7 +3,7 @@ from pathlib import Path
 import re,os,sys,subprocess,zipfile,tempfile,shutil,json,mimetypes
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1];os.chdir(root)
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.14-Android-v6-public-unsigned.apk')
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.15-Android-unsigned.apk')
 z=zipfile.ZipFile(apk)
 ids=re.findall(r'\sid="([^"]+)"',z.read('assets/renderer/index.html').decode())
 assert len(ids)==len(set(ids)) and {'mergeSourceHint','restoreHint'}.issubset(ids)
@@ -15,8 +15,19 @@ tmp=tempfile.TemporaryDirectory(prefix='lean-bridge-')
 jar=os.environ['TEST_JSON_JAR']
 subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-classpath',jar,'-d',tmp.name,'java/cn/lean/journal/Journal.java','tests/TestBridge.java'],check=True)
 backend=subprocess.Popen(['java','-cp',tmp.name+':'+jar,'cn.lean.journal.TestBridge'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
-sources={'loadFoods':json.loads(z.read('assets/data/foods.json')),'loadExercises':json.loads(z.read('assets/data/exercises.json'))}
-stub="""(()=>{ const local=CATALOG;
+def catalog(archive):
+ return {'loadFoods':json.loads(archive.read('assets/data/foods.json')),'loadExercises':json.loads(archive.read('assets/data/exercises.json'))}
+for name in ('data/foods.json','data/exercises.json','NOTICE.md','LICENSE'):
+ expected=(root.parent/name).read_bytes()
+ if name.startswith('data/'): expected=expected.replace(b'\r\n',b'\n')
+ assert z.read('assets/'+name)==expected
+sources={'current':catalog(z)}
+assert len(sources['current']['loadFoods'])==2526
+assert all(f['src'] and f['n'] and 'photo' not in f for f in sources['current']['loadFoods'])
+if os.environ.get('LEAN_PREVIOUS'):
+ with zipfile.ZipFile(os.environ['LEAN_PREVIOUS']) as previous:
+  sources['prior']=catalog(previous)
+stub="""(()=>{ const local=CATALOG[sessionStorage.getItem('test-catalog')||'current'];
 const transact=(name,args)=>{
  if(name in local)return JSON.stringify({ok:true,value:local[name]});
  let str=JSON.stringify([name,JSON.parse(args)]);
@@ -70,12 +81,15 @@ with sync_playwright() as pw:
    }
    return true
   }""",key)
- ok('window.lean && bootOk && foods.length===335 && exerciseLib.length===34')
+ ok('window.lean && bootOk && foods.length===2526 && exerciseLib.length===34')
  ok('document.querySelector("#dateLabel").textContent.indexOf("年")===-1')
  # Optional upgrade simulation: render a prior version and reopen its saved records with the new APK.
  if os.environ.get('LEAN_PREVIOUS'):
   renderer=zipfile.ZipFile(os.environ['LEAN_PREVIOUS'])
+  p.evaluate("sessionStorage.setItem('test-catalog','prior')")
   p.reload();ok('bootOk')
+  assert p.evaluate('foods.length')==len(sources['prior']['loadFoods'])
+  assert p.evaluate('state.customFoods.length===0')
   tap('[data-view=settings]')
   if p.evaluate('!!window.leanPicker'):
    tap('.activity-picker-trigger');tap('.lean-picker-option[data-value="1.55"]')
@@ -83,11 +97,17 @@ with sync_playwright() as pw:
   fill('#sAge','31');p.locator('#sAge').blur();ok('state.profile.age===31')
   tap('[data-view=weight]');fill('#weightInput','61.3');tap('#saveWeight')
   ok('state.profile.activity===1.55 && state.weights[0].kg===61.3')
-  p.evaluate('() => saveNow(true)')
+  p.evaluate('''() => {
+   state.customFoods.push({id:"fixture-local-only",n:"合成私有条目",g:100,k:23,p:1,f:0,c:4,u:"份"})
+   return saveNow(true)
+  }''')
+  p.evaluate("sessionStorage.removeItem('test-catalog')")
   renderer=z
   p.reload();ok('bootOk && window.leanPicker && state.profile.activity===1.55 && state.weights[0].kg===61.3')
   ok('state.profile.age===31 && !state.profile.birthday')
-  print('PASS previous to current synthetic journal continuity, age preserved with no birthday')
+  assert p.evaluate('foods.length===2526 && !foods.some(f=>f.n==="合成私有条目")')
+  assert p.evaluate('state.customFoods.length===1 && state.customFoods[0].id==="fixture-local-only"')
+  print('PASS old to new bundled food count',len(sources['prior']['loadFoods']),2526,'local custom food, profile and weight preserved')
  tap('[data-view=settings]')
  ok('document.querySelector("#sActivity").hidden && document.querySelector("#sSex").hidden')
  # Synthetic calendar and backup fixtures; never infer a birth date from a stored age.
@@ -199,7 +219,7 @@ with sync_playwright() as pw:
   if os.environ.get('LEAN_CAPTURE'): p.screenshot(path=f'../dist/{tag}.png')
  p.set_viewport_size({'width':360,'height':736})
  tap('#addFood');noauto()
- tap('[data-tab="manual"]');noauto();snap('manual-fresh-v6')
+ tap('[data-tab="manual"]');noauto();snap('manual-fresh-1515')
  assert p.locator('#saveManual').evaluate("b=>b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().height >= 42")
  tap('#mName');ok("document.activeElement.id==='mName'");fill('#mName','测试苹果')
  for w,h in [(360,450),(320,360),(360,320),(390,300),(412,370),(412,280),(844,224)]:
@@ -207,8 +227,8 @@ with sync_playwright() as pw:
   for field in ['#mName','#mKcal','#mProtein']:
    tap(field)
    check_visible(field,'#saveManual')
-   if field=='#mName' and (w,h)==(360,450): snap('manual-keyboard-v6')
-   if field=='#mProtein' and (w,h)==(320,360): snap('manual-short-v6')
+   if field=='#mName' and (w,h)==(360,450): snap('manual-keyboard-1515')
+   if field=='#mProtein' and (w,h)==(320,360): snap('manual-short-1515')
   assert p.evaluate('state.meals.length')==0
  print('PASS 7 small/landscape layout viewports: name, calories, protein, full footer, no page scroll')
  p.set_viewport_size({'width':360,'height':285});frame()
@@ -304,7 +324,7 @@ with sync_playwright() as pw:
             unclipped:!clipped.length, data:JSON.stringify([rects,clipped.map(b=>b.outerHTML),nav])};
    }""")
    assert all(result.values()),[w,tone,result]
-   if w in (320,390):snap(f'backup-{tone}-{w}-v6')
+   if w in (320,390):snap(f'backup-{tone}-{w}-1515')
   # Android file selection itself is stubbed. The Java backend checks the emitted bytes.
   p.set_viewport_size({'width':320,'height':640})
   p.evaluate("document.querySelector('#toast').textContent=''")
@@ -336,7 +356,7 @@ with sync_playwright() as pw:
   assert '从 JSON 或本地快照补入记录' in p.locator('#mergeSourceHint').text_content()
   assert p.locator('#restoreBackup').get_attribute('aria-describedby')=='mergeSourceHint'
   assert p.locator('#restoreHint').evaluate('b=>{const r=b.getBoundingClientRect();return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth && b.scrollWidth<=b.clientWidth+1}')
-  snap('restore-verified-v6')
+  snap('restore-verified-1515')
  def accept_import():
   with p.expect_navigation(wait_until='load'): tap('#pickRestore')
   ok('bootOk && document.querySelector("#toast").textContent.includes("已合并")')
@@ -350,7 +370,7 @@ with sync_playwright() as pw:
  assert p.locator('#restoreError').is_visible()
  assert p.evaluate('JSON.stringify(state)')==before and len(confirmations)==total
  assert 'restoreBackup' not in calls
- snap('merge-empty-v6')
+ snap('merge-empty-1515')
  cancel_next.append(True);tap('#pickRestore')
  for _ in range(50):
   if len(confirmations)>total:break
@@ -364,7 +384,7 @@ with sync_playwright() as pw:
   ok('state.meals[0].date===state.meals[1].date && state.weights.length===1 && state.weights[0].kg===68.25')
   ok('!state.profile.birthday && !document.querySelector("#sAge").disabled && state.exercises.length===1 && state.feed.length===1')
  merged()
- snap('merge-success-v6')
+ snap('merge-success-1515')
  open_import();accept_import();merged()
  p.reload();ok('bootOk');merged()
  tap('[data-view=feed]');ok('document.querySelector(".feed-img")?.naturalWidth>0')

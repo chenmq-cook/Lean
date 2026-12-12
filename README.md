@@ -20,12 +20,11 @@
 
 </details>
 
-截图均使用虚构记录。开源版随附 335 项食物，涵盖基础食材、家常菜、两广菜和烧烤等。可在「设置 → 食物与运动」中补充自己的食物。估算值仅供记录参考，详见[数据与第三方组件说明](NOTICE.md)。
+截图均使用虚构记录。本版随附 2,526 项内置食物和 34 项运动参考。食物来源与估算标注见各条目，不含个人记录或应用内自建食物。可在「设置 → 食物与运动」中补充自己的食物。估算值仅供记录参考，详见[数据与第三方组件说明](NOTICE.md)。
 
 ## 下载
 
-- [Android 公开版 APK](downloads/Lean-1.5.14-Android-v6-public.apk)（Android 8.0+，SHA-256：`1454a5e961e3094da7e1fb608b337a5c248d7700b7aa223503398feb91afa13e`）。
-- Windows：见 [Releases](https://github.com/chenmq-cook/Lean/releases) 或按下文从源码打包，下载时请核对版本号。
+Windows x64 安装包和 Android 8.0+ 的 APK 均从 [GitHub Releases](https://github.com/chenmq-cook/Lean/releases) 获取。Windows 安装程序未做 Windows 代码签名，下载后可按同页的 `SHA256SUMS.txt` 核对文件。
 
 ## 从源码运行
 
@@ -43,7 +42,7 @@ pnpm start
 
 ### Android
 
-Android 版支持 Android 8.0 及以上。构建步骤、SDK 要求与签名说明见 [Android 构建文档](android/README.md)。两个平台均内置相同的公开食物与运动参考数据。
+Android 版支持 Android 8.0 及以上。构建步骤、SDK 要求与签名说明见 [Android 构建文档](android/README.md)。两个平台均内置相同的食物与运动参考数据。
 
 ## 数据与备份
 
@@ -74,7 +73,7 @@ pnpm run build:win
 | --- | --- |
 | `main.js`、`preload.js` | 桌面窗口、数据读写、备份和界面通信 |
 | `renderer/` | 页面、样式、营养计算、图表和交互 |
-| `data/` | 两端共用的公开食物与运动目录 |
+| `data/` | 两端共用的食物与运动目录 |
 | `android/` | Android 外壳、移动界面、构建脚本及测试 |
 | `dev/`、`setup.nsi` | 测试、Windows 构建脚本和安装向导 |
 
@@ -82,4 +81,4 @@ pnpm run build:win
 
 欢迎提交问题和改进建议。复现问题时请使用示例数据，分享截图前检查日期、体重、头像和本机路径。提交食物条目时请注明份量、计量单位、数值来源及再分发条件。
 
-本项目采用 [MIT 许可证](LICENSE)。
+Lean 程序采用 [MIT 许可证](LICENSE)；随附的第三方参考数据及运行时见 [NOTICE](NOTICE.md)。
