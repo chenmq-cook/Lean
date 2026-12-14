@@ -19,7 +19,7 @@ START = """
   window.lean = {
     loadData: async () => JSON.parse(localStorage.db || '{"version":3,"profile":{"tdeeOverride":2300,"deficit":500},"meals":[{"name":"旧记录","date":"2026-12-11","meal":"lunch","kcal":1000,"protein":10}]}'),
     saveData: async d => { localStorage.db=JSON.stringify(d); return true },
-    canAutoSaveGoals: () => true, loadFoods: async()=>[], loadExercises: async()=>[],
+    dataPath: async () => 'test-journal', canAutoSaveGoals: () => true, loadFoods: async()=>[], loadExercises: async()=>[],
     readImage: async()=>null, collectImages:async()=>({ok:true}),
     backupInfo:async()=>({dir:'',valid:false})
   }
