@@ -3020,7 +3020,12 @@ async function openBackups() {
   for (const f of files) {
     const row = document.createElement('button')
     row.className = 'restore-row'
-    row.textContent = (f.local ? '本地快照 · ' : '云盘备份 · ') + f.name
+    const label = f.label || (f.local ? '本地快照' : '备份文件夹')
+    const display = f.name.startsWith('data-before-') && f.mtime
+      ? new Date(f.mtime).toLocaleString('zh-CN') + ' · ' + f.name.slice(-13,-5)
+      : f.name
+    row.textContent = label + ' · ' + display
+    row.title = f.path
     row.onclick = () => restoreFile(f.path)
     list.appendChild(row)
   }
@@ -3032,15 +3037,19 @@ async function restoreFile(file) {
   if (restoring) return
   const b = await window.lean.inspectBackup(file)
   if (!b.ok) return toast(b.error)
-  if (b.incomplete) return toast('备份缺少 ' + b.missing + ' 张附图，请选择完整备份')
-  if (!confirm('恢复这份备份？\n记录 ' + b.records + ' 条，引用附图 ' + b.photos + ' 张，缺失 ' + b.missing + ' 张。\n当前数据会先另存一份。')) return
+  if (!b.records) return toast('这份备份没有饮食、运动、体重或动态记录，未恢复')
+  if (b.incomplete || (!bootOk && b.missing)) return toast('缺少 ' + b.missing + ' 张附图，请选择完整备份或先找回 images 文件夹')
+  const warning = b.repair ? '\n常吃列表格式异常。原列表将保留在 legacyFavorites 中，界面暂不显示。' : ''
+  if (!confirm('恢复这份备份？\n记录 ' + b.records + ' 条，引用附图 ' + b.photos + ' 张，缺失 ' + b.missing + ' 张。' + warning + '\n先另存原件，再用所选内容替换当前记录，不会合并。')) return
   if (bootOk && !await saveNow(true)) return toast('当前修改未保存，请先重试')
   restoring = true
   try {
-    const res = await window.lean.restoreBackup(file)
-    if (!res.ok) return toast(res.error)
+    const res = await window.lean.restoreBackup(file, b.digest)
+    if (!res.ok) { restoring = false; return toast(res.error) }
     location.reload()
-  } finally { restoring = false }
+  } catch {
+    toast('请关闭后重新打开 Lean，核对恢复结果')
+  }
 }
 
 window.prepareLeanClose = async () => {
@@ -3190,7 +3199,26 @@ async function boot() {
       $('recoveryMessage').textContent = '这份记录使用数据格式 v' + loaded.dataVersion + '。请用创建它的版本或更新版本打开，记录和备份均已保留。'
       $('recoverRecords').hidden = true
     } else {
+      $('recoveryMessage').textContent = (loaded.reason || '无法确认哪份记录有效。') +
+        ' 已暂停自动保存，关窗不会覆盖文件。建议先复制整个数据文件夹，再选择备份并核对条数。'
+      const locationLabel = $('recoveryLocation')
+      locationLabel.textContent = '数据文件：' + await window.lean.dataPath()
+      locationLabel.hidden = false
       $('recoverRecords').onclick = openBackups
+      if (loaded.allowEmpty) {
+        const button = $('keepEmpty')
+        button.hidden = false
+        button.onclick = async () => {
+          if (!confirm('确认保持空白？不会恢复已删除的记录。原件会保留，可稍后从设置中恢复。')) return
+          button.disabled = true
+          try {
+            const result = await window.lean.keepEmpty()
+            if (result.ok) location.reload()
+            else toast(result.error)
+          } catch { toast('无法保留原件，请检查文件权限和磁盘空间') }
+          finally { button.disabled = false }
+        }
+      }
     }
     return
   }

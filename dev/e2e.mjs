@@ -63,6 +63,9 @@ function todayKey() {
 
 async function launch({ fresh = true } = {}) {
   if (fresh) {
+    // These are synthetic profiles under the per-run temporary directory.
+    fs.rmSync(path.join(RUN,'auto-backup'),{recursive:true,force:true})
+    for (const n of fs.readdirSync(RUN)) if (/^data-before-.*[.]json$/.test(n)) fs.unlinkSync(path.join(RUN,n))
     for (const f of [DATA, DATA + '.bak', EXPORT]) {
       if (fs.existsSync(f)) fs.unlinkSync(f)
     }
@@ -465,7 +468,7 @@ async function main() {
   await app.js(`(() => { const i=document.getElementById('sDeficit'); i.value='500'; i.dispatchEvent(new Event('change')); return 1 })()`)
   await sleep(300)
 
-  // ---------- 13. corrupt file falls back to .bak ----------
+  // ---------- 13. corrupt file waits for a manual .bak recovery ----------
   killTree(app.child.pid)
   await sleep(900)
   fs.writeFileSync(DATA, '{ broken json', 'utf8')
@@ -476,7 +479,12 @@ async function main() {
     weights: [], exercises: [], customFoods: [], customExercises: []
   }), 'utf8')
   app = await launch({ fresh: false })
-  check('数据损坏时从 .bak 恢复', (await app.js(T('eatenBig'))) === '321', await app.js(T('eatenBig')))
+  check('损坏后等待人工核对，不自动回退', await app.js("!$('recoveryPanel').hidden && !bootOk"))
+  await app.js("window.confirm=()=>true; $('recoverRecords').click()")
+  await sleep(250)
+  await app.js("[...document.querySelectorAll('.restore-row')].find(row=>row.textContent.includes('data.json.bak')).click()")
+  await sleep(900)
+  check('确认后从 .bak 恢复', (await app.js(T('eatenBig'))) === '321', await app.js(T('eatenBig')))
 
   // ---------- 12. 我的食物 / 我的运动：独立增删改 ----------
   await app.js(`document.querySelector('.nav [data-view=settings]').click()`)

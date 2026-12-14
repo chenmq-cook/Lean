@@ -594,14 +594,22 @@
     </div>
   </div>
 
-  <section id="recoveryPanel" class="recovery-panel" hidden><h1 id="recoveryHeading">记录需要恢复</h1><p id="recoveryMessage">主文件和备用文件均无法读取。原文件已保留，可选择本地快照或打开备份文件。</p><button class="primary" id="recoverRecords">选择备份</button></section>
+  <section id="recoveryPanel" class="recovery-panel" hidden>
+    <h1 id="recoveryHeading">先核对历史记录</h1>
+    <p id="recoveryMessage"></p>
+    <div id="recoveryLocation" hidden></div>
+    <div class="recovery-actions">
+      <button class="primary" id="recoverRecords">查看备份</button>
+      <button class="ghost-btn" id="keepEmpty" hidden>保持空白</button>
+    </div>
+  </section>
   <div class="modal" id="restoreModal">
     <div class="modal-card" style="width:460px">
       <div class="modal-head">
         <b style="font-size:15px;font-weight:600">从备份恢复</b>
         <button class="x" id="closeRestore">✕</button>
       </div>
-      <div class="sub" style="margin-bottom:8px">选一天的数据，覆盖回当前记录</div>
+      <div class="sub" style="margin-bottom:8px">先预览条数，再确认替换。原文件会另存，记录不会合并。</div>
       <button class="ghost-btn" id="pickRestore">打开备份文件…</button>
       <div id="restoreList" class="restore-list"></div>
     </div>

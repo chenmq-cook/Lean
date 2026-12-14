@@ -174,7 +174,10 @@ function createWindow() {
   gptWindow = win
   const cancelGpt = () => require(path.join(__dirname, 'main', 'gpt.js')).cancel()
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', e => e.preventDefault())
+  // A confirmed restore reloads this exact page. Continue to block any other navigation.
+  win.webContents.on('will-navigate', (e,url) => {
+    if (!url || url !== win.webContents.getURL()) e.preventDefault()
+  })
   win.webContents.on('did-start-navigation', cancelGpt)
   win.webContents.on('render-process-gone', cancelGpt)
   win.on('close', cancelGpt)
@@ -262,60 +265,170 @@ function checkedData(value) {
   for (const k of ['meals','weights','exercises','feed','customFoods','customExercises']) {
     if (value[k] !== undefined && (!Array.isArray(value[k]) || value[k].some(row => !row || typeof row !== 'object' || Array.isArray(row)))) throw Error('记录格式异常：' + k)
   }
+  if (value.profile !== undefined && (!value.profile || typeof value.profile !== 'object' || Array.isArray(value.profile))) throw Error('个人资料格式异常')
   if (value.favorites !== undefined && !Array.isArray(value.favorites)) throw Error('常吃列表格式异常')
   return value
 }
 
+const journalKeys = ['meals','weights','exercises','feed']
+const journalCount = data => journalKeys.reduce((n,k) => n + (data?.[k]?.length || 0), 0)
+const hashBytes = raw => require('node:crypto').createHash('sha256').update(raw).digest('hex')
+const parseJournal = raw => JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''))
+const uidSuffix = () => require('node:crypto').randomUUID()
+let emptyChoice = null
+
+// Look only in this profile. Never import a different Windows user's or development journal.
+function nearbyBackups() {
+  const file = dataFile()
+  const dir = path.dirname(file)
+  const snapshots = path.join(dir, 'auto-backup')
+  const names = folder => {
+    try { return fs.readdirSync(folder, { withFileTypes:true }).filter(e => e.isFile()).map(e => e.name) }
+    catch (e) { if (e.code === 'ENOENT') return []; throw e }
+  }
+  const primary = path.basename(file)
+  const paths = []
+  for (const name of names(dir).sort().reverse()) {
+    let label
+    if (name === primary + '.bak') label = '上次保存'
+    else if (name === primary + '.tmp' || (name.startsWith(primary + '.') && /\.[a-f0-9-]{36}\.tmp$/.test(name))) label = '未完成的保存'
+    else if (/^data-before-(?:v3|restore)-[\w-]+\.json$/.test(name)) label = '原件副本'
+    if (label) paths.push({name, path:path.join(dir,name),local:true,label})
+  }
+  for (const name of names(snapshots).filter(n => /^data-\d{8}\.json$/.test(n)).sort().reverse()) {
+    paths.push({name,path:path.join(snapshots,name),local:true,label:'本地快照'})
+  }
+  return paths
+}
+
+// An explicit choice to keep an empty journal is local, never exported. A different
+// primary or a newly arrived backup invalidates it. Never infer deletion by date.
+function emptyStamp(raw, nearby) {
+  return hashBytes(JSON.stringify([raw && hashBytes(raw), nearby.map(b => {
+    const st = fs.statSync(b.path)
+    return [b.name, st.size, st.mtimeMs, st.ctimeMs]
+  })]))
+}
+function rememberEmpty(raw) {
+  const nearby = nearbyBackups()
+  if (!nearby.length) return
+  const dest = dataFile() + '.empty-ok'
+  const tmp = dest + '.' + uidSuffix()
+  fs.writeFileSync(tmp, emptyStamp(raw, nearby), {flag:'wx'})
+  fs.renameSync(tmp, dest)
+}
+function protectOriginals() {
+  // Even if a later ordinary save rotates .bak, the original bytes remain available.
+  const file = dataFile()
+  for (const src of [file, file+'.bak', file+'.tmp']) {
+    let raw
+    try { raw = fs.readFileSync(src) } catch (e) { if (e.code === 'ENOENT') continue; throw e }
+    const dst = path.join(path.dirname(file), 'data-before-restore-' + hashBytes(raw) + '.json')
+    if (!fs.existsSync(dst)) fs.writeFileSync(dst, raw, {flag:'wx'})
+    if (!fs.readFileSync(dst).equals(raw)) throw Error('原件副本校验失败，未恢复')
+  }
+}
 function loadData() {
-  const errors = []
-  for (const [i, file] of [dataFile(), dataFile() + '.bak'].entries()) {
-    try {
-      const raw = fs.readFileSync(file)
-      const data = checkedData(JSON.parse(raw.toString('utf8')))
-      if ((Number(data.version) || 1) < 3) {
-        // 以原始字节留档，重复启动不覆盖旧备份。1.3.2 的图片内嵌在 JSON 中。
-        try {
-          const hash = require('node:crypto').createHash('sha256').update(raw).digest('hex')
-          const backup = path.join(path.dirname(file), 'data-before-v3-' + hash + '.json')
-          if (!fs.existsSync(backup)) fs.writeFileSync(backup, raw, { flag: 'wx' })
-          if (!fs.readFileSync(backup).equals(raw)) throw Error('升级备份校验失败')
-        } catch (err) {
-          storageMode = 'recovery'
-          console.error('升级前备份失败', err.message)
-          return { backupFailed: true }
+  emptyChoice = null
+  storageMode = 'recovery'
+  const file = dataFile()
+  let raw = null, data = null, issue = ''
+  try {
+    try { raw = fs.readFileSync(file) } catch (e) { if (e.code !== 'ENOENT') throw e }
+    if (raw) {
+      try { data = checkedData(parseJournal(raw)) }
+      catch (e) {
+        if (e instanceof NewerDataVersion) throw e
+        issue = e.message === '常吃列表格式异常' ? '常吃列表格式异常。可检查主文件中的其他记录。' : '主文件格式异常，无法直接打开。'
+      }
+    }
+    if (!data || !journalCount(data)) {
+      const nearby = nearbyBackups()
+      const stamp = emptyStamp(raw, nearby)
+      let accepted = false
+      if (data && nearby.length) {
+        try { accepted = fs.readFileSync(file + '.empty-ok','utf8') === stamp } catch {}
+      }
+      let suspect = !!issue || (!data && nearby.length > 0)
+      if (!accepted) {
+        for (const item of nearby) {
+          if (suspect && item.path !== file + '.bak') continue
+          try {
+            const candidate = checkedData(parseJournal(fs.readFileSync(item.path)))
+            if (journalCount(candidate)) suspect = true
+          } catch (e) {
+            if (e instanceof NewerDataVersion && item.path === file + '.bak') throw e
+            suspect = true
+          }
         }
       }
-      storageMode = i ? 'fallback' : 'ready'
-      return data
-    } catch (err) {
-      if (err instanceof NewerDataVersion) {
-        storageMode = 'upgrade'
-        return { upgradeRequired: true, dataVersion: err.version }
+      if (suspect) {
+        // A damaged primary cannot be replaced by silently opening an empty fallback.
+        if (!issue) emptyChoice = stamp
+        return {recoveryRequired:true, allowEmpty:!!emptyChoice, reviewPrimary:!!issue,
+          reason:issue || (data ? '当前记录为空，但同一目录还有历史文件。' : '未找到当前记录，但同一目录还有历史文件。')}
       }
-      if (err.code === 'ENOENT') continue
-      errors.push(err.message)
-      if (err.code) break
     }
+    if (data && (Number(data.version) || 1) < 3) {
+      try {
+        const backup = path.join(path.dirname(file), 'data-before-v3-' + hashBytes(raw) + '.json')
+        if (!fs.existsSync(backup)) fs.writeFileSync(backup, raw, {flag:'wx'})
+        if (!fs.readFileSync(backup).equals(raw)) throw Error('升级备份校验失败')
+      } catch { return { backupFailed:true } }
+    }
+    storageMode = 'ready'
+    return data
+  } catch (err) {
+    if (err instanceof NewerDataVersion) {
+      storageMode = 'upgrade'
+      return { upgradeRequired:true, dataVersion:err.version }
+    }
+    return { recoveryRequired:true, reason:'读取记录或备份目录失败。请检查文件权限和磁盘状态。' }
   }
-  storageMode = errors.length ? 'recovery' : 'ready'
-  return errors.length ? { recoveryRequired: true } : null
 }
+
+ipcMain.handle('data:keepEmpty', () => {
+  if (storageMode !== 'recovery' || !emptyChoice) return {ok:false,error:'不能直接打开空记录'}
+  try {
+    const file = dataFile()
+    let raw = null
+    try { raw = fs.readFileSync(file) } catch (e) { if (e.code !== 'ENOENT') throw e }
+    if (emptyStamp(raw, nearbyBackups()) !== emptyChoice) throw Error('文件已变化，请重启后重新核对')
+    if (raw && journalCount(checkedData(parseJournal(raw)))) throw Error('已找到记录，请重新打开')
+    protectOriginals()
+    if (!raw) {
+      raw = Buffer.from(JSON.stringify({version:3, meals:[]}))
+      fs.writeFileSync(file, raw, {flag:'wx'})
+    }
+    rememberEmpty(raw)
+    emptyChoice = null
+    return {ok:true}
+  } catch (err) { return {ok:false,error:err.message} }
+})
 
 function saveData(data, restoring = false) {
   if (storageMode === 'upgrade') throw Error('请先升级 Lean')
-  if (!restoring && !['ready', 'fallback'].includes(storageMode)) throw Error('记录处于恢复模式')
+  if (!restoring && storageMode !== 'ready') throw Error('记录处于恢复模式')
   checkedData(data)
   const file = dataFile()
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = file + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
-  try {
-    if (storageMode === 'ready' && fs.existsSync(file)) fs.copyFileSync(file, file + '.bak')
-  } catch {
-    /* 备份尽力而为，坏了还有主文件 */
+  fs.mkdirSync(path.dirname(file), { recursive:true })
+  const tmp = file + '.' + uidSuffix() + '.tmp'
+  const raw = Buffer.from(JSON.stringify(data, null, 2))
+  fs.writeFileSync(tmp, raw, {flag:'wx'})
+  if (!restoring && fs.existsSync(file)) {
+    const previous = fs.readFileSync(file)
+    // Don't rotate a useful .bak out simply by closing an unchanged, empty journal.
+    if (journalCount(checkedData(parseJournal(previous))) || !fs.existsSync(file + '.bak')) {
+      const stage = file + '.bak.' + uidSuffix() + '.tmp'
+      fs.writeFileSync(stage,previous,{flag:'wx'})
+      fs.renameSync(stage, file + '.bak')
+    }
   }
   fs.renameSync(tmp, file)
   storageMode = 'ready'
+  if (!journalCount(data)) {
+    try { rememberEmpty(raw) } catch { /* 下一次启动重新核对，不自动恢复 */ }
+  }
   return true
 }
 
@@ -393,6 +506,7 @@ function migrateOldImages() {
 }
 
 ipcMain.handle('images:add', async (_event, dataUrl) => {
+  if (storageMode !== 'ready') return {ok:false, error:'记录处于只读模式'}
   migrateOldImages()
   const m = new RegExp('^data:image/(png|jpeg|webp);base64,(.+)$').exec(String(dataUrl || ''))
   if (!m) return { ok: false, error: '只支持 png / jpg / webp' }
@@ -425,11 +539,7 @@ ipcMain.handle('images:read', (_event, file) => {
 
 function retainedImages() {
   const file = dataFile()
-  const dir = path.dirname(file)
-  const snapshots = path.join(dir, 'auto-backup')
-  const documents = [file, file + '.bak']
-  if (fs.existsSync(snapshots)) documents.push(...fs.readdirSync(snapshots).filter(n => /^data-\d{8}[.]json$/.test(n)).map(n => path.join(snapshots,n)))
-  if (fs.existsSync(dir)) documents.push(...fs.readdirSync(dir).filter(n => /^data-before-restore-.*[.]json$/.test(n)).map(n => path.join(dir,n)))
+  const documents = [file,...nearbyBackups().map(item => item.path)]
   const retained = new Set()
   for (const doc of documents) {
     if (!fs.existsSync(doc)) continue
@@ -637,11 +747,16 @@ ipcMain.handle('backup:now', () => {
 function availableBackups() {
   const cfg = readBackupCfg()
   const cloud = validDir(cfg.dir) ? listBackupFiles(cfg.dir) : []
-  const dir = path.join(path.dirname(dataFile()), 'auto-backup')
-  let local = []
-  if (fs.existsSync(dir)) local = fs.readdirSync(dir).filter(n => /^data-\d{8}[.]json$/.test(n)).sort().reverse()
-    .map(name => ({ name, path: path.join(dir, name), size: fs.statSync(path.join(dir,name)).size, local: true }))
-  return [...cloud, ...local]
+  let local
+  try { local = nearbyBackups() } catch { local = [] }
+  if (storageMode !== 'recovery') local = local.filter(b => b.path !== dataFile()+'.bak' && !b.name.endsWith('.tmp'))
+  if (storageMode === 'recovery' && fs.existsSync(dataFile())) {
+    local.push({name:path.basename(dataFile()),path:dataFile(),local:true,label:'当前主文件'})
+  }
+  for (const item of local) {
+    try { item.mtime = fs.statSync(item.path).mtime.toISOString() } catch {}
+  }
+  return [...local,...cloud]
 }
 
 let pickedBackup = ''
@@ -654,28 +769,43 @@ ipcMain.handle('backup:list', () => ({ ok: true, files: availableBackups() }))
 
 function readBackup(file) {
   if (!file || (file !== pickedBackup && !availableBackups().some(b => b.path === file))) throw Error('请从备份列表或文件窗口选择文件')
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const source = fs.readFileSync(file)
+  const digest = hashBytes(source)
+  const raw = parseJournal(source)
   const bundled = raw?.format === 'Lean-backup-1'
-  const data = checkedData(bundled ? raw.data : raw)
+  const obj = bundled ? raw.data : raw
+  // Unknown legacy list shape: never guess its contents or silently discard them.
+  // A manual repair can preserve the original in a separate field and recover the journal.
+  let repair = false
+  let data
+  if (obj && !Array.isArray(obj) && typeof obj === 'object' && obj.favorites !== undefined &&
+      !Array.isArray(obj.favorites) && !Object.hasOwn(obj, 'legacyFavorites')) {
+    data = checkedData({...obj, legacyFavorites:obj.favorites, favorites:[]})
+    repair = true
+  } else data = checkedData(obj)
   const names = photoNames(data)
   const photos = bundled ? raw.photos : null
   const missing = names.filter(n => bundled ? !photos || typeof photos[n] !== 'string' || !photos[n].length : !fs.existsSync(path.join(imagesDir(), n)))
-  const records = ['meals','weights','exercises','feed'].reduce((sum,k) => sum + (data[k]?.length || 0), 0)
-  return { data, photos, names, missing, records, bundled }
+  const records = journalCount(data)
+  return { data, photos, names, missing, records, bundled, digest, repair }
 }
 
 ipcMain.handle('backup:inspect', (_e, file) => {
   try {
     const b = readBackup(file)
-    return { ok: true, records: b.records, photos: b.names.length, missing: b.missing.length, incomplete: b.bundled && b.missing.length > 0 }
+    return { ok:true, records:b.records, photos:b.names.length, missing:b.missing.length, incomplete:b.bundled && b.missing.length > 0, digest:b.digest, repair:b.repair }
   } catch (err) { return { ok: false, error: err.message } }
 })
 
-ipcMain.handle('backup:restore', (_e, file) => {
+ipcMain.handle('backup:restore', (_e, file, digest) => {
   if (storageMode === 'upgrade') return { ok: false, error: '请先升级 Lean' }
   try {
     const b = readBackup(file)
+    if (!b.records) throw Error('备份里没有饮食、运动、体重或动态记录，未恢复')
+    if ((digest !== undefined || b.repair || (_e?.sender && storageMode === 'recovery')) && digest !== b.digest) throw Error('请重新预览并确认这份备份')
+    if (storageMode === 'recovery' && b.missing.length) throw Error('缺少附图，请选择完整备份或先找回 images 文件夹')
     if (b.bundled && b.missing.length) throw Error('备份内附图不完整')
+    protectOriginals()
     if (b.bundled) {
       fs.mkdirSync(imagesDir(), { recursive: true })
       for (const name of b.names) {
@@ -686,12 +816,13 @@ ipcMain.handle('backup:restore', (_e, file) => {
           if (!fs.readFileSync(dst).equals(bytes)) throw Error('已有同名附图内容不同：' + name)
           continue
         }
-        fs.writeFileSync(dst + '.tmp', bytes)
-        fs.renameSync(dst + '.tmp', dst)
+        fs.writeFileSync(dst, bytes, {flag:'wx'})
       }
     }
-    if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), path.join(path.dirname(dataFile()), 'data-before-restore-' + Date.now() + '.json'))
     saveData(b.data, true)
+    // The old renderer must not save its stale state if navigation is interrupted.
+    if (_e?.sender && digest) storageMode = 'reloading'
+    emptyChoice = null
     return { ok: true }
   } catch (err) { return { ok: false, error: err.message } }
 })
