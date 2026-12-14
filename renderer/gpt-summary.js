@@ -63,7 +63,7 @@
     }
     if(pick.has('goals')){
       const p=db.profile||{}
-      out.push('','【当前目标设置】可能包含默认值，不代表实际摄入、消耗或健康建议。')
+      out.push('','【当前目标设置】仅供了解当前计划，不用于判断过去日期是否达标。可能包含默认值，不代表实际摄入、消耗或健康建议。')
       const fields=[]
       if(valid(p.targetWeight,1000,0.01))fields.push('目标体重 '+unit(p.targetWeight,'kg',2))
       if(valid(p.deficit,100000,-100000))fields.push('每日计划'+(p.deficit>=0?'缺口 ':'盈余 ')+unit(Math.abs(p.deficit),'kcal'))

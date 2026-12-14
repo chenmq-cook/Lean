@@ -134,6 +134,8 @@ final class Journal {
         mode=broken?"recovery":"ready";
         return broken ? new JSONObject().put("recoveryRequired",true) : JSONObject.NULL;
     }
+    // Only a primary, healthy store may automatically persist a new goal marker.
+    synchronized boolean canAutoSaveGoals() { return "ready".equals(mode); }
     synchronized void save(JSONObject d) throws Exception {
         require("ready".equals(mode)||"fallback".equals(mode),"记录处于只读模式");
         check(d);
@@ -412,6 +414,51 @@ final class Journal {
         return pending;
     }
 
+    // Only these derived values can be imported as a target. Never copy profile
+    // text or arbitrary extra fields into the time series. Keep invalid change
+    // points as unknown, rather than extending the previous target over a gap.
+    private static JSONObject goalValues(JSONObject row) throws Exception {
+        if (row==null) return null;
+        JSONObject out=new JSONObject();
+        for (String k:new String[]{"baseline","deficit","exerciseCredit","kcalFuzz","kcalLow"}) {
+            if (!(row.opt(k) instanceof Number)) return null;
+            double n=row.getDouble(k);
+            if (!Double.isFinite(n) || Math.abs(n)>9007199254740991d || (n<0 && !"deficit".equals(k)) ||
+                ("exerciseCredit".equals(k) && n>1) || ("kcalLow".equals(k) && n>100)) return null;
+            out.put(k,row.get(k));
+        }
+        return out;
+    }
+    private static boolean goalDate(String key) {
+        if (!key.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return false;
+        try { LocalDate.parse(key); return true; }
+        catch (java.time.DateTimeException badDate) { return false; }
+    }
+    private static void mergeGoals(JSONObject local,JSONObject source,boolean pristine) throws Exception {
+        if (!source.has("goalHistory")) return;
+        JSONObject history=local.optJSONObject("goalHistory"), other=source.optJSONObject("goalHistory");
+        if (history==null) {
+            if (local.has("goalHistory")) return;
+            history=new JSONObject();
+            local.put("goalHistory",history); // Also block the generic metadata copy below.
+        }
+        if (other==null) return;
+        String today=LocalDate.now().toString(), first=today;
+        for (Iterator<String> it=history.keys();it.hasNext();) {
+            String day=it.next();
+            if (goalDate(day) && day.compareTo(first)<0) first=day;
+        }
+        // A sparse marker owns the whole subsequent interval. Inserting even
+        // a non-colliding key inside it would silently change local past days.
+        boolean fresh=pristine && first.equals(today);
+        for (Iterator<String> it=other.keys();it.hasNext();) {
+            String day=it.next();
+            if (!goalDate(day) || day.compareTo(first)>0 || (!fresh && day.equals(first))) continue;
+            JSONObject goal=goalValues(other.optJSONObject(day));
+            if (goal!=null) history.put(day,goal);
+            else if (!history.has(day)) history.put(day,JSONObject.NULL);
+        }
+    }
     private static JSONObject merge(JSONObject local,Backup b,Map<String,String> plan) throws Exception {
         boolean pristine=countLogs(local,Collections.emptySet())==0 && defaultProfile(local.optJSONObject("profile"));
         if (pristine && b.data.has("profile")) local.put("profile",b.data.getJSONObject("profile"));
@@ -477,6 +524,7 @@ final class Journal {
             for (int i=0;i<incoming.length();i++) if (saved.add(incoming.getString(i))) favorites.put(incoming.getString(i));
         }
         if (local.has("tipByDate") && b.data.has("tipByDate")) fillMissing(local.getJSONObject("tipByDate"),b.data.getJSONObject("tipByDate"));
+        mergeGoals(local,b.data,pristine);
         fillMissing(local,b.data);
         return check(local);
     }

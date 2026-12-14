@@ -23,6 +23,7 @@ public final class TestBridge {
                 Object v=new JSONObject().put("ok",true);
                 switch(name) {
                     case "loadData": v=store.load(); break;
+                    case "canAutoSaveGoals": v=store.canAutoSaveGoals(); break;
                     case "saveData": store.save(a.getJSONObject(0)); v=true; break;
                     case "backupInfo": v=new JSONObject().put("dir","").put("valid",false); break;
                     case "backupNow": {ByteArrayOutputStream out=new ByteArrayOutputStream();store.exportBundle(out);bundle=out.toByteArray();

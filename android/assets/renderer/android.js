@@ -35,6 +35,7 @@
   const api = {
     get reloaded() { return restored },
     loadData: async () => call('loadData'),
+    canAutoSaveGoals: () => !restored && call('canAutoSaveGoals'),
     saveData: async data => !restored && call('saveData',data),
     loadFoods: async () => call('loadFoods'),
     loadExercises: async () => call('loadExercises'),

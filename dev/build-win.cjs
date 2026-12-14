@@ -17,7 +17,7 @@ const app = path.join(stage, 'resources', 'app')
 const files = [
   'main.js', 'preload.js', 'package.json', 'LICENSE', 'NOTICE.md',
   'main/shot-scenes.js', 'assets/app.ico', 'assets/lean-avocado.ico', 'assets/lean-avocado.png',
-  'data/foods.json', 'data/exercises.json', 'renderer/app.js', 'renderer/index.html',
+  'data/foods.json', 'data/exercises.json', 'renderer/app.js', 'renderer/index.html', 'renderer/goals.js',
   'renderer/style.css', 'renderer/tips.js', 'renderer/winctl.js',
   'main/gpt.js', 'renderer/gpt-summary.js', 'renderer/gpt.js', 'renderer/gpt.css'
 ]

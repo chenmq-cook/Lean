@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test dev/storage-regression.cjs dev/gpt.test.cjs dev/summary.test.cjs dev/recovery-guard.test.cjs",
+    "test": "node --test dev/storage-regression.cjs dev/gpt.test.cjs dev/summary.test.cjs dev/recovery-guard.test.cjs dev/goals.test.cjs",
     "test:e2e": "node dev/e2e.mjs",
     "build:win": "node dev/build-win.cjs"
   },

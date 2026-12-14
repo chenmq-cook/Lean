@@ -149,9 +149,12 @@ function defaultMeal() {
 /* ---------------- profile / targets ---------------- */
 
 function latestWeight() {
-  if (!state.weights.length) return null
-  const sorted = [...state.weights].sort((a, b) => a.date.localeCompare(b.date))
-  return sorted[sorted.length - 1].kg
+  const today = todayKey()
+  let latest = null
+  for (const w of state.weights) {
+    if (w.date <= today && Number(w.kg) > 0 && (!latest || w.date >= latest.date)) latest = w
+  }
+  return latest ? Number(latest.kg) : null
 }
 
 function bodyWeight() { return latestWeight() ?? 70 }
@@ -165,19 +168,6 @@ function bmr() {
 function autoTdee() { return Math.round(bmr() * state.profile.activity) }
 
 
-/**
- * 按某个体重算「每日消耗」。
- * 手填过每日消耗（tdeeOverride）时按「基础代谢 + 手动多出的部分」平移，
- * 这样推演里的模拟和今日页用的是同一个口径；没手填就退回公式值。
- */
-function tdeeAt(weight) {
-  const p = state.profile
-  const base = 10 * weight + 6.25 * Number(p.height) - 5 * Number(p.age) + (p.sex === 'male' ? 5 : -161)
-  const auto = Math.round(Math.round(base) * (Number(p.activity) || 1.375))
-  const override = Number(p.tdeeOverride)
-  return p.tdeeOverride != null && Number.isFinite(override) ? auto + (override - autoTdee()) : auto
-}
-
 function tdee() { return state.profile.tdeeOverride ?? autoTdee() }
 
 /** 每天能吃的基础额度：消耗 − 目标缺口 */
@@ -185,19 +175,34 @@ function allowanceBase() { return Math.max(0, tdee() - (state.profile.deficit ||
 
 function exercisesOf(date) { return state.exercises.filter((e) => e.date === date) }
 function exerciseBurn(date) { return exercisesOf(date).reduce((s, e) => s + (e.kcal || 0), 0) }
-function exerciseCredit(date) { return Math.round(exerciseBurn(date) * (state.profile.exerciseCredit ?? 0.8)) }
 
-/** 取该日期之前最近的体重，用于回看当天的估算消耗。 */
-function dayWeight(date) {
-  const list = state.weights.filter((w) => w.date <= date).sort((a, b) => a.date.localeCompare(b.date))
-  return list.length ? list[list.length - 1].kg : bodyWeight()
+// 只在本地当天留存一次生效值。浏览或补录过去的记录不回写过去的目标。
+// 运动加回额按那天的运动记录和当时的比例计算，修正运动量仍然有效。
+function currentGoal() {
+  return {
+    baseline: Number(tdee()), deficit: Number(state.profile.deficit ?? 0),
+    exerciseCredit: Number(state.profile.exerciseCredit ?? 0.8),
+    kcalFuzz: calorieFuzz(), kcalLow: calorieLow()
+  }
+}
+function rememberGoals() {
+  return bootOk && !restoring && !window.lean.reloaded && window.LeanGoals.remember(state, todayKey(), currentGoal())
+}
+function goalOn(date) {
+  const today = todayKey()
+  if (date > today) return null
+  if (date < today) return window.LeanGoals.at(state.goalHistory, date)
+  const goal = currentGoal()
+  return window.LeanGoals.valid(goal) ? goal : null
+}
+function creditText(date, kcal, unit) {
+  const goal = goalOn(date)
+  if (!goal) return '—'
+  const n = fmt(Math.round(kcal * goal.exerciseCredit))
+  return unit ? n + ' kcal' : '+' + n + ' 抵扣'
 }
 function dailyBalance(date, eaten) {
-  const baseline = tdeeAt(dayWeight(date))
-  const burn = exerciseBurn(date)
-  const credit = Math.round(burn * (state.profile.exerciseCredit ?? 0.8))
-  const budget = Math.max(0, baseline - (state.profile.deficit || 0)) + credit
-  return { baseline, burn, credit, budget, remaining: budget - eaten, deficit: Math.round(baseline + burn - eaten) }
+  return window.LeanGoals.balance(goalOn(date), exerciseBurn(date), eaten)
 }
 
 function proTarget() { return state.profile.proTarget ?? Math.round(bodyWeight() * 1.8) }
@@ -227,10 +232,12 @@ function setSaveStatus(kind) {
 
 /** 存盘前统一盖上当前结构版本号，老版本数据会被 migrateData 先补成新结构 */
 function snapshotForSave() {
+  rememberGoals()
   return { ...state, version: DATA_VERSION }
 }
 
 function save() {
+  rememberGoals() // 不能等到防抖定时器触发，午夜前最后一次更改可能晚于零点落盘。
   setSaveStatus('saving')
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { saveNow(true) }, 150)
@@ -294,30 +301,31 @@ function renderToday() {
 
   const list = mealsOf(key)
   const sum = totalsOf(list)
-  const { baseline, burn, credit, budget: allow, remaining: remain, deficit } = dailyBalance(key, sum.kcal)
-  $('balanceValue').textContent = list.length ? fmt(Math.abs(deficit)) : '—'
-  $('balanceLabel').textContent = deficit < 0 ? '估算盈余' : deficit === 0 && list.length ? '估算持平' : '估算缺口'
+  const { goal, baseline, burn, credit, budget: allow, remaining: remain, deficit } = dailyBalance(key, sum.kcal)
+  $('balanceValue').textContent = goal && list.length ? fmt(Math.abs(deficit)) : '—'
+  $('balanceLabel').textContent = !goal ? '估算缺口' : deficit < 0 ? '估算盈余' : deficit === 0 && list.length ? '估算持平' : '估算缺口'
   $('journalTitle').textContent = key === todayKey() ? '今日记录' : '当日记录'
   $('nextDay').disabled = key >= todayKey()
 
   const big = $('remainBig')
-  big.textContent = fmt(Math.abs(remain))
+  big.textContent = goal ? fmt(Math.abs(remain)) : '—'
   big.classList.toggle('over', remain < 0)
-  $('remainLabel').textContent = remain < 0 ? '超出预算' : '剩余预算'
+  $('remainLabel').textContent = !goal ? '当日目标未知' : remain < 0 ? '超出预算' : '剩余预算'
 
   $('eatenBig').textContent = fmt(sum.kcal)
-  $('capBig').textContent = fmt(allow)
-  $('exCreditBig').textContent = credit ? `+${fmt(credit)}` : '0'
-  $('budgetLine').textContent =
-    `消耗 ${fmt(baseline)} ${(state.profile.deficit || 0) >= 0 ? '− 缺口' : '+ 盈余'} ${fmt(Math.abs(state.profile.deficit || 0))}` +
-    (credit ? ` + 运动 ${fmt(credit)}` : '') + ` = 上限 ${fmt(allow)}`
+  $('capBig').textContent = goal ? fmt(allow) : '—'
+  $('exCreditBig').textContent = !goal ? '—' : credit ? `+${fmt(credit)}` : '0'
+  $('budgetLine').textContent = goal
+    ? `消耗 ${fmt(baseline)} ${goal.deficit >= 0 ? '− 缺口' : '+ 盈余'} ${fmt(Math.abs(goal.deficit))}` +
+      (credit ? ` + 运动 ${fmt(credit)}` : '') + ` = 上限 ${fmt(allow)}`
+    : '这一天没有可用的目标快照。只显示实际记录，不用现在的目标倒推。'
 
-  const pct = allow > 0 ? sum.kcal / allow : 0
+  const pct = allow > 0 ? sum.kcal / allow : goal && sum.kcal > 0 ? 1 : 0
   const C = 2 * Math.PI * 52
   const ring = $('ringFg')
   ring.style.strokeDashoffset = String(C * (1 - Math.min(pct, 1)))
-  ring.classList.toggle('over', pct > 1)
-  $('ringPct').textContent = `${Math.round(pct * 100)}%`
+  ring.classList.toggle('over', remain < 0)
+  $('ringPct').textContent = allow > 0 ? `${Math.round(pct * 100)}%` : '—'
 
   // protein
   const pT = proTarget()
@@ -352,7 +360,7 @@ function renderToday() {
 
   renderTip()
   $('mealTotal').textContent = list.length ? `${fmt(sum.kcal)} kcal` : '—'
-  $('exerciseTotal').textContent = burn ? `消耗 ${fmt(burn)} · 加回 ${fmt(credit)}` : '—'
+  $('exerciseTotal').textContent = burn ? `消耗 ${fmt(burn)}` + (goal ? ` · 加回 ${fmt(credit)}` : '') : '—'
 
   renderChips()
   renderFavs()
@@ -736,14 +744,13 @@ function renderExerciseList(date) {
     return
   }
   for (const e of list) {
-    const credit = Math.round((e.kcal || 0) * (state.profile.exerciseCredit ?? 0.8))
     const row = document.createElement('div')
     row.className = 'exercise-row'
     const amount = e.unit && e.unit !== '分钟' ? `${e.qty} ${e.unit}` : `${e.minutes ?? e.qty} 分钟`
     row.innerHTML = `
       <span class="name">${escapeHtml(e.name)}<img class="shot" alt="附图"><span class="meta"> · ${amount}</span></span>
       <span class="burn">${fmt(e.kcal)} kcal</span>
-      <span class="credit">+${fmt(credit)} 抵扣</span>
+      <span class="credit">${creditText(date, e.kcal || 0, false)}</span>
       <button class="del" title="删除">×</button>`
     const exShot = row.querySelector('.shot')
     if (e.photo) {
@@ -1002,10 +1009,18 @@ function renderWeightHistory() {
 
 /* ---------------- stats ---------------- */
 
+// 水等确实记了 0 kcal 的食物与空日不同。没有饮食记录不参与日均和达标判断。
+function recordedIntake(date) {
+  const rows = mealsOf(date)
+  return rows.length ? totalsOf(rows).kcal : null
+}
+
 function budgetStatus(date, intake, budget) {
-  if (intake <= 0) return 'none'
-  if (intake > budget + calorieFuzz()) return 'over'
-  if (date !== todayKey() && intake < budget * calorieLow() / 100) return 'low'
+  if (intake == null) return 'none'
+  const goal = goalOn(date)
+  if (!goal || budget == null) return 'unknown'
+  if (intake > budget + goal.kcalFuzz) return 'over'
+  if (date !== todayKey() && intake < budget * goal.kcalLow / 100) return 'low'
   return 'ok'
 }
 
@@ -1019,11 +1034,12 @@ function renderStats() {
     days.push(dayKeyOf(d))
   }
 
-  const intakes = days.map((k) => totalsOf(mealsOf(k)).kcal)
-  const logged = intakes.filter((v) => v > 0)
+  const intakes = days.map(recordedIntake)
+  const logged = intakes.filter((v) => v != null)
   const avg = logged.length ? Math.round(logged.reduce((a, b) => a + b, 0) / logged.length) : 0
   const burned = days.reduce((s, k) => s + exerciseBurn(k), 0)
   const dayStatus = days.map((k, i) => budgetStatus(k, intakes[i], dailyBalance(k, intakes[i]).budget))
+  const comparable = logged.length - dayStatus.filter(s => s === 'unknown').length
   const onTarget = dayStatus.filter((s) => s === 'ok').length
 
   const ws = [...state.weights].sort((a, b) => a.date.localeCompare(b.date))
@@ -1036,16 +1052,17 @@ function renderStats() {
   grid.innerHTML = ''
   const prefix = statsPeriod === 'week' ? '近 7 天' : statsPeriod === 'month' ? '近 30 天' : '今年'
   const cells = [
-    [`${prefix}日均摄入`, avg ? fmt(avg) : '—', 'kcal'],
+    [`${prefix}日均摄入`, logged.length ? fmt(avg) : '—', 'kcal'],
     [`${prefix}运动消耗`, burned ? fmt(burned) : '—', 'kcal'],
     ['体重变化', periodDelta === null ? '记录不足' : `${periodDelta > 0 ? '+' : ''}${fmtKg(periodDelta)}`, periodDelta === null ? '' : 'kg'],
-    ['预算范围内', `${onTarget}`, `/ ${logged.length} 天有记录`]
+    ['预算范围内', comparable ? `${onTarget}` : '—', comparable ? `/ ${comparable} 天可比` : ' 暂无可比记录']
   ]
   const legend = (() => {
     const over = dayStatus.filter((s) => s === 'over').length
     const low = dayStatus.filter((s) => s === 'low').length
     const none = dayStatus.filter((s) => s === 'none').length
     const bits = []
+    if (logged.length > comparable) bits.push(`目标未知 ${logged.length - comparable} 天`)
     if (low) bits.push(`记录偏少 ${low} 天`)
     if (over) bits.push(`超出 ${over} 天`)
     if (none) bits.push(`没记录 ${none} 天`)
@@ -1085,10 +1102,10 @@ function renderStats() {
   // 热量图：按所选跨度
   const cDays = []
   for (let i = calRange - 1; i >= 0; i--) cDays.push(shiftDay(todayKey(), -i))
-  const cValues = cDays.map((k) => totalsOf(mealsOf(k)).kcal)
+  const cValues = cDays.map(recordedIntake)
   $('calRangeTitle').textContent = `近 ${calRange} 天热量`
   $('calChart').innerHTML = calSvg(cDays, cValues)
-  const loggedAll = cValues.filter((v) => v > 0)
+  const loggedAll = cValues.filter((v) => v != null)
   $('calAvg').textContent = loggedAll.length
     ? `日均 ${fmt(loggedAll.reduce((a, b) => a + b, 0) / loggedAll.length)} kcal`
     : '—'
@@ -1158,19 +1175,25 @@ function renderCalMonth() {
     ring.className = 'cal-day'
     ring.textContent = day
     const dk = k.slice(5).replace('-', '/')
-    const eaten = totalsOf(mealsOf(k)).kcal
+    const eaten = recordedIntake(k)
     const isToday = k === todayK
-    if (eaten > 0) {
+    if (eaten != null) {
       const { deficit, remaining } = dailyBalance(k, eaten)
-      const kind = deficit < 0 ? 'over' : deficit > 0 ? 'ok' : 'even'
-      const label = deficit < 0 ? '盈余' : deficit > 0 ? '缺口' : '持平'
-      ring.classList.add('logged', kind)
-      if (deficit < 0) overCount++
-      else if (deficit > 0) okCount++
-      else evenCount++
-      el.title = dk + ' · 摄入 ' + fmt(eaten) + ' · ' + (remaining >= 0 ? '剩余预算 ' : '超出预算 ') + fmt(Math.abs(remaining)) + ' · 估算' + label + ' ' + fmt(Math.abs(deficit)) + ' kcal'
-      sub.textContent = fmt(Math.abs(deficit))
-      sub.classList.add(kind)
+      if (deficit == null) {
+        ring.classList.add('logged', 'unknown')
+        el.title = dk + ' · 摄入 ' + fmt(eaten) + ' kcal · 当日目标未知'
+        sub.textContent = '—'
+      } else {
+        const kind = deficit < 0 ? 'over' : deficit > 0 ? 'ok' : 'even'
+        const label = deficit < 0 ? '盈余' : deficit > 0 ? '缺口' : '持平'
+        ring.classList.add('logged', kind)
+        if (deficit < 0) overCount++
+        else if (deficit > 0) okCount++
+        else evenCount++
+        el.title = dk + ' · 摄入 ' + fmt(eaten) + ' · ' + (remaining >= 0 ? '剩余预算 ' : '超出预算 ') + fmt(Math.abs(remaining)) + ' · 估算' + label + ' ' + fmt(Math.abs(deficit)) + ' kcal'
+        sub.textContent = fmt(Math.abs(deficit))
+        sub.classList.add(kind)
+      }
       loggedCount++
     } else if (isToday) {
       ring.classList.add('today-empty')
@@ -1196,6 +1219,8 @@ function renderCalMonth() {
 
   const bits = [`记了 ${loggedCount} 天`]
   if (okCount) bits.push(`缺口 ${okCount} 天`)
+  const unknownCount = loggedCount - okCount - evenCount - overCount
+  if (unknownCount) bits.push(`目标未知 ${unknownCount} 天`)
   if (evenCount) bits.push(`持平 ${evenCount} 天`)
   if (overCount) bits.push(`盈余 ${overCount} 天`)
   $('calMonthStat').textContent = `${isCurrent ? '本月' : '当月'} ${bits.join(' · ')}`
@@ -1215,7 +1240,10 @@ function renderReport(dayStatus, days, avg, logged) {
   }
   const over = dayStatus.filter(s => s === 'over').length
   const low = dayStatus.filter(s => s === 'low').length
-  out.push(`已记录 ${n(logged)} / ${span} 天，${over ? n(over) + ' 天超出预算浮动范围' : '没有超出预算浮动范围'}。`)
+  const unknown = dayStatus.filter(s => s === 'unknown').length
+  out.push(`已记录 ${n(logged)} / ${span} 天。` +
+    (unknown ? `其中 ${n(unknown)} 天没有历史目标，不参与预算比较。` : '') +
+    (logged > unknown ? `可比较的 ${n(logged - unknown)} 天中，${n(over)} 天超出预算浮动范围。` : ''))
 
   // 2. 与上周/上一期对比
   const prevDays = []
@@ -1224,7 +1252,7 @@ function renderReport(dayStatus, days, avg, logged) {
     d.setDate(d.getDate() - i)
     prevDays.push(dayKeyOf(d))
   }
-  const prevIntakes = prevDays.map((k) => totalsOf(mealsOf(k)).kcal).filter((v) => v > 0)
+  const prevIntakes = prevDays.map(recordedIntake).filter((v) => v != null)
   const prevAvg = prevIntakes.length ? prevIntakes.reduce((a, b) => a + b, 0) / prevIntakes.length : 0
   if (prevAvg > 0 && avg > 0) {
     const d = Math.round(avg - prevAvg)
@@ -1342,11 +1370,11 @@ function calSvg(days, values) {
   let bars = ''
   days.forEach((k, i) => {
     const v = values[i]
-    if (!v) return
+    if (v == null) return
     const x = pl + slot * i + (slot - barW) / 2
     const y = Y(v)
     const cls = budgetStatus(k, v, budgets[i])
-    bars += `<rect class="bar-c ${cls}" x="${x}" y="${y}" width="${barW}" height="${H - pb - y}" rx="2"><title>${k} · 摄入 ${fmt(v)} / 预算 ${fmt(budgets[i])} kcal</title></rect>`
+    bars += `<rect class="bar-c ${cls}" x="${x}" y="${y}" width="${barW}" height="${H - pb - y}" rx="2"><title>${k} · 摄入 ${fmt(v)} kcal / 预算 ${budgets[i] == null ? '未知' : fmt(budgets[i]) + ' kcal'}</title></rect>`
   })
 
   // 柱子太密时不标数值，免得叠成一团
@@ -1355,7 +1383,7 @@ function calSvg(days, values) {
   if (dense) {
     days.forEach((k, i) => {
       const v = values[i]
-      if (!v) return
+      if (v == null) return
       vals += `<text class="bar-val" x="${pl + slot * i + slot / 2}" y="${Y(v) - 5}" text-anchor="middle">${fmt(v)}</text>`
     })
   }
@@ -1379,8 +1407,14 @@ function calSvg(days, values) {
     grid += `<text class="axis" x="${pl - 8}" y="${y + 3}" text-anchor="end">${Math.round(val)}</text>`
   }
 
-  const points = budgets.map((budget, i) => `${pl + slot * i},${Y(budget)} ${pl + slot * (i + 1)},${Y(budget)}`).join(' ')
-  const tline = `<polyline class="target-line" fill="none" points="${points}"/>`
+  // 未知目标留空，既不当成零，也不跨过未知日期连线。
+  let line = ''
+  budgets.forEach((budget, i) => {
+    if (budget == null) return
+    const cmd = budgets[i - 1] == null ? 'M' : 'L'
+    line += `${cmd}${pl + slot * i},${Y(budget)}H${pl + slot * (i + 1)}`
+  })
+  const tline = line ? `<path class="target-line" fill="none" d="${line}"/>` : ''
 
   return `<svg viewBox="0 0 ${W} ${H}">${grid}${bars}${tline}${vals}${labels}</svg>`
 }
@@ -2389,8 +2423,7 @@ function updateExCalc(resetKcal) {
       : Math.round((kcalPerHour(selectedEx) * amount) / 60)
   }
   const kcal = Math.max(0, Number($('eKcal').value) || 0)
-  const credit = Math.round(kcal * (state.profile.exerciseCredit ?? 0.8))
-  $('eCredit').textContent = `${fmt(credit)} kcal`
+  $('eCredit').textContent = creditText(viewDate, kcal, true)
   $('ePerHour').textContent = unitMode
     ? `${round1(kcal / amount)} kcal`
     : `${fmt(kcalPerHour(selectedEx))} kcal/小时`
@@ -3058,7 +3091,6 @@ window.prepareLeanClose = async () => {
 }
 
 function updateCustomExCalc() {
-  const credit = (kcal) => Math.round(kcal * (state.profile.exerciseCredit ?? 0.8))
   if (exMode() === 'unit') {
     const per = Math.max(1, Number($('ePer').value) || 10)
     const kcalPer = Number($('eKcalPer').value) || 0
@@ -3070,14 +3102,14 @@ function updateCustomExCalc() {
       ? `${per} ${unit} = ${kcalPer} 大卡（每次 ${round1(each)} 大卡）${qty > 0 ? `，${qty} ${unit} 记 ${fmt(kcal)} 大卡` : ''}`
       : '填 10 次 = 3 大卡，再填这次做了 100 次'
     $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-    $('eCustomCredit').textContent = `${fmt(credit(kcal))} kcal`
+    $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
     return
   }
   const perHour = Number($('eKcalH').value) || 0
   const minutes = Math.max(1, Number($('eMinutes').value) || 60)
   const kcal = Math.round((perHour * minutes) / 60)
   $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-  $('eCustomCredit').textContent = `${fmt(credit(kcal))} kcal`
+  $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
 }
 
 function afterProfileChange() {
@@ -3233,6 +3265,7 @@ async function boot() {
   renderSettings()
   setSaveStatus('saved')
   bootOk = true
+  if (rememberGoals() && loaded) save()
   // Read only on explicit request. No GPT settings, prompts or replies in snapshots.
   window.LeanGPT?.init({
     date: () => viewDate, today: todayKey,
@@ -3247,16 +3280,22 @@ async function boot() {
   if (view) activateView(view)
 
   let shownDay = todayKey()
-  setInterval(() => {
+  const checkDay = () => {
     const now = todayKey()
     if (now === shownDay) return
+    const previous = shownDay
     shownDay = now
-    if (viewDate === shiftDay(now, -1)) viewDate = now
+    if (viewDate === previous || viewDate > now) viewDate = now
+    if ($('weightDate').value === previous) $('weightDate').value = now
+    if (rememberGoals()) save()
     renderToday()
     renderWeight()
     renderStats()
     renderSettings()
-  }, 60000)
+  }
+  setInterval(checkDay, 60000)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay() })
+  window.addEventListener('focus', checkDay)
 }
 
 /* 启动兜底：任何异常都显示在页面上，不留下一个看不出来的空白窗口 */

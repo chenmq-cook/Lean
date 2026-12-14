@@ -3,7 +3,7 @@ from pathlib import Path
 import re,os,sys,subprocess,zipfile,tempfile,shutil,json,mimetypes
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1];os.chdir(root)
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.16-Android-unsigned.apk')
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.17-Android-unsigned.apk')
 z=zipfile.ZipFile(apk)
 ids=re.findall(r'\sid="([^"]+)"',z.read('assets/renderer/index.html').decode())
 assert len(ids)==len(set(ids)) and {'mergeSourceHint','restoreHint'}.issubset(ids)

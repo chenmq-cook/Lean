@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
                 Uri u=req.getUrl();
                 if ("https".equals(u.getScheme()) && "appassets.androidplatform.net".equals(u.getAuthority()) && "GET".equals(req.getMethod())) {
                     String path=u.getPath();
-                    if (path!=null && path.matches("/(?:renderer/(?:index[.]html|(?:app|mobile|tips|android|picker|birthday)[.]js|(?:mobile|style|picker|birthday)[.]css)|assets/lean-avocado[.]png)")) {
+                    if (path!=null && path.matches("/(?:renderer/(?:index[.]html|(?:app|mobile|tips|android|picker|birthday|goals)[.]js|(?:mobile|style|picker|birthday)[.]css)|assets/lean-avocado[.]png)")) {
                         String type=path.endsWith(".html")?"text/html":path.endsWith(".css")?"text/css":path.endsWith(".js")?"application/javascript":"image/png";
                         try { return new WebResourceResponse(type,type.startsWith("image")?null:"UTF-8",getAssets().open(path.substring(1))); }
                         catch(Exception ignored){}
@@ -171,6 +171,7 @@ public final class MainActivity extends Activity {
                 JSONArray a=new JSONArray(args);
                 switch(op) {
                     case "loadData": return reply(journal.load());
+                    case "canAutoSaveGoals": return reply(journal.canAutoSaveGoals());
                     case "saveData": journal.save(a.getJSONObject(0)); return reply(true);
                     case "loadFoods": return "{\"ok\":true,\"value\":"+asset("data/foods.json")+"}";
                     case "loadExercises": return "{\"ok\":true,\"value\":"+asset("data/exercises.json")+"}";
@@ -178,7 +179,7 @@ public final class MainActivity extends Activity {
                     case "readImage": return reply(journal.readImage(a.getString(0)));
                     case "deleteImage": return reply(journal.discard(a.getString(0)));
                     case "about":
-                        String note="Lean · 1.5.16 Android 公开版\n记录保存在当前手机的应用私有目录，备份与导出使用系统文件选择器。\n\n"+asset("NOTICE.md")+"\n\n"+asset("LICENSE");
+                        String note="Lean · 1.5.17 Android 公开版\n记录保存在当前手机的应用私有目录，备份与导出使用系统文件选择器。\n\n"+asset("NOTICE.md")+"\n\n"+asset("LICENSE");
                         runOnUiThread(()->{ if(!gone) new AlertDialog.Builder(MainActivity.this).setTitle("许可与数据来源").setMessage(note).setPositiveButton("关闭",null).show(); });
                         return reply(true);
                     default: throw new IOException("不支持的操作");

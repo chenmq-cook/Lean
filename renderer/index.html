@@ -166,7 +166,7 @@
               <label>目标体重（kg）<input id="planTarget" type="number" min="0.01" step="any" placeholder="留空可清除目标"></label>
               <label>每日热量缺口（kcal）<input id="planDeficit" type="number" step="1" required aria-describedby="goalDeficitHint"></label>
             </div>
-            <p class="goal-context" id="goalDeficitHint">负数表示热量盈余，会同步更新每日预算。</p>
+            <p class="goal-context" id="goalDeficitHint">负数表示热量盈余。调整从今天生效，过去的目标不变。</p>
             <div class="goal-actions"><button class="primary" type="submit">保存目标</button><button class="ghost-btn" type="button" id="cancelGoal">取消</button></div>
           </form>
         </section>
@@ -262,6 +262,7 @@
         <div class="settings-group" aria-label="预算与目标" hidden>
         <div class="card">
           <div class="card-head"><span>消耗与目标</span><b id="tdeeNote">—</b></div>
+          <p class="goal-context">调整从今天生效，过去的目标不变。补记运动按当日比例抵扣。</p>
           <div class="calc-row" style="margin-bottom:14px">
             <div>基础代谢<b id="bmrOut">—</b></div>
             <div>每日消耗<b id="tdeeOut">—</b></div>
@@ -272,7 +273,7 @@
             <input id="sTdee" type="number">
           </div>
           <div class="field">
-            <div><label>目标热量缺口</label><div class="sub">消耗 − 缺口 = 每天能吃的；填负数=增肌盈余</div></div>
+            <div><label>目标热量缺口</label><div class="sub">消耗 − 缺口 = 基础预算。填负数表示盈余。</div></div>
             <input id="sDeficit" type="number">
           </div>
           <div class="field">
@@ -637,6 +638,7 @@
   <script src="tips.js"></script>
   <script src="gpt-summary.js"></script>
   <script src="gpt.js"></script>
+  <script src="goals.js"></script>
   <script src="app.js"></script>
   <script src="winctl.js"></script>
 </body>

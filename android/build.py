@@ -15,7 +15,7 @@ SDK = Path(os.getenv("ANDROID_HOME", "."))
 TOOLS = Path(os.getenv("BUILD_TOOLS", SDK / "build-tools/35.0.0"))
 PLATFORM = Path(os.getenv("PLATFORM_JAR", SDK / "platforms/android-35/android.jar"))
 DIST = Path(os.getenv("OUT_DIR", ROOT / "dist"))
-NAME = "Lean-1.5.16-Android"
+NAME = "Lean-1.5.17-Android"
 # This release uses only the reviewed built-in catalogs. Never package an arbitrary local data directory.
 CATALOGS = {
     "foods": (2526, "17b9d359bdcf2bba5a7fb5f14797873b5ec6c8f2b3b51e90968e9f7a1c1a762d"),
@@ -44,6 +44,8 @@ def materialize(tmp):
         shutil.copyfile(APP / "res" / item, res / item)
     for item in RENDERER:
         shutil.copyfile(APP / "assets/renderer" / item, assets / "renderer" / item)
+    # A single reviewed, shared ledger; no duplication of the desktop calculation rules.
+    shutil.copyfile(ROOT / "renderer/goals.js", assets / "renderer/goals.js")
     for item in ("LICENSE", "NOTICE.md", "assets/lean-avocado.png"):
         shutil.copyfile(ROOT / item, assets / item)
     shutil.copyfile(ROOT / "assets/lean-avocado.png", res / "drawable-nodpi/avocado.png")
