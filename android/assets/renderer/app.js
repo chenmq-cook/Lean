@@ -643,6 +643,22 @@ function keepPhoto(file) {
   pendingPhotoDeletes.delete(file)
 }
 
+function closeQuantityOptions(restoreFocus = false) {
+  const active = document.querySelector('#mealList .qty-toggle[aria-expanded="true"]')
+  if (!active) return false
+  active.setAttribute('aria-expanded', 'false')
+  active.nextElementSibling.hidden = true
+  if (restoreFocus) active.focus()
+  return true
+}
+
+document.addEventListener('click', event => {
+  if (!event.target.closest('.qty-toggle')) closeQuantityOptions()
+}, true)
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && closeQuantityOptions(true)) event.preventDefault()
+}, true)
+
 function renderMealList(list) {
   const box = $('mealList')
   $('mealHead').style.display = list.length ? '' : 'none'
@@ -681,7 +697,12 @@ function renderMealList(list) {
       const row = document.createElement('div')
       row.className = 'entry'
       row.innerHTML = `
-        <span class="name" title="点击修改名称和热量">${escapeHtml(m.name)}<img class="shot" alt="附图"></span><span class="qty-step" title="点击改份数">${escapeHtml(amountLabel(m) || '改份数')}</span>${m.servings > 1 ? '<button class="qty-adj minus-one" title="只删掉其中一份">−1份</button>' : ''}${(m.servings > 0 || !(m.grams > 0)) ? '<button class="qty-adj plus-one" title="再加一份">+1份</button>' : ''}${m.servings > 0 ? '<button class="qty-adj times-two" title="份数翻倍，热量和营养素一起翻倍">×2</button><button class="qty-adj div-two" title="份数减半，热量和营养素一起减半">÷2</button>' : ''}
+        <span class="name" title="点击修改名称和热量">${escapeHtml(m.name)}<img class="shot" alt="附图"></span>
+        <button type="button" class="qty-toggle" aria-expanded="false"><span>${escapeHtml(amountLabel(m) || '×1份')}</span></button>
+        <div class="qty-options" role="group" aria-label="调整用量" hidden>
+          ${m.servings > 0 ? '<button class="qty-step">自定义</button>' : '<button class="qty-step">编辑</button>'}
+          ${m.servings > 1 ? '<button class="qty-adj minus-one" title="只删掉其中一份">−1份</button>' : ''}${(m.servings > 0 || !(m.grams > 0)) ? '<button class="qty-adj plus-one" title="再加一份">+1份</button>' : ''}${m.servings > 0 ? '<button class="qty-adj times-two" title="份数翻倍，热量和营养素一起翻倍">×2</button><button class="qty-adj div-two" title="份数减半，热量和营养素一起减半">÷2</button>' : ''}
+        </div>
         <span class="num">${fmt(m.kcal)}</span>
         <span class="num c">${round1(m.carbs || 0)}</span>
         <span class="num f">${round1(m.fat || 0)}</span>
@@ -695,7 +716,18 @@ function renderMealList(list) {
       } else shotEl.remove()
       row.querySelector('.name').onclick = () => openEdit(m)
       const qtyEl = row.querySelector('.qty-step')
-      if (qtyEl) qtyEl.onclick = () => editServings(m)
+      const toggle = row.querySelector('.qty-toggle')
+      const options = row.querySelector('.qty-options')
+      toggle.onclick = () => {
+        const opening = options.hidden
+        closeQuantityOptions()
+        if (opening) {
+          toggle.setAttribute('aria-expanded', 'true')
+          options.hidden = false
+          options.scrollIntoView({ block: 'nearest' })
+        }
+      }
+      qtyEl.onclick = () => m.servings > 0 ? editServings(m) : openEdit(m)
       const minusEl = row.querySelector('.minus-one')
       if (minusEl) minusEl.onclick = (ev) => { ev.stopPropagation(); stepServings(m, -1) }
       const plusEl = row.querySelector('.plus-one')

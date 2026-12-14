@@ -731,3 +731,24 @@ body .field input:focus {border-color:var(--accent);}
   .backup-panel .backup-table { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; }
   .backup-panel .backup-table button { justify-self:start; }
 }
+
+/* Keep the touch target large while drawing only a small amount badge. */
+.meal-group .entry .name { flex:1 1 0; }
+.meal-group .entry .qty-toggle {
+  order:-2; padding:0 2px; min-width:44px; min-height:44px;
+  border:0; background:transparent; color:var(--accent);
+  font-size:.82rem; white-space:nowrap;
+}
+.qty-toggle span {
+  display:inline-flex; align-items:center; gap:7px; padding:4px 9px;
+  line-height:1.4; border-radius:20px; background:var(--field-bg);
+}
+.qty-toggle span::after {
+  content:""; width:5px; height:5px; border:solid currentColor;
+  border-width:0 1.5px 1.5px 0; transform:translateY(-1px) rotate(45deg);
+}
+.qty-toggle[aria-expanded=true] span::after { transform:translateY(1px) rotate(225deg); }
+.entry .qty-options:not([hidden]) {
+  display:flex; flex-wrap:wrap; gap:5px; flex:0 0 100%; scroll-margin-bottom:100px;
+}
+.entry .qty-options button { margin:0; padding:5px; min-height:44px; }

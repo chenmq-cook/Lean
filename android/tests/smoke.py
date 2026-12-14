@@ -3,7 +3,7 @@ from pathlib import Path
 import re,os,sys,subprocess,zipfile,tempfile,shutil,json,mimetypes
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1];os.chdir(root)
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.15-Android-unsigned.apk')
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path('../dist/Lean-1.5.16-Android-unsigned.apk')
 z=zipfile.ZipFile(apk)
 ids=re.findall(r'\sid="([^"]+)"',z.read('assets/renderer/index.html').decode())
 assert len(ids)==len(set(ids)) and {'mergeSourceHint','restoreHint'}.issubset(ids)
@@ -268,6 +268,23 @@ with sync_playwright() as pw:
  fill('#mName','测试苹果');tap('#mKcal');fill('#mKcal','143');check_visible('#mKcal','#saveManual')
  tap('#mMeal [data-meal=breakfast]');tap('#saveManual');ok('state.meals.length===1')
  p.set_viewport_size({'width':390,'height':844})
+ for width in (320,375,430):
+  p.set_viewport_size({'width':width,'height':844})
+  assert p.locator('#mealList .qty-toggle').count()==1
+  assert p.locator('#mealList .qty-options').is_hidden()
+  tap('#mealList .qty-toggle')
+  assert p.locator('#mealList .qty-options').is_visible()
+  assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+  p.keyboard.press('Escape')
+  assert p.locator('#mealList .qty-options').is_hidden()
+ p.set_viewport_size({'width':390,'height':844})
+ tap('#mealList .qty-toggle');tap('#mealList .plus-one')
+ ok('state.meals[0].servings===2 && state.meals[0].kcal===286')
+ assert p.locator('#mealList .qty-options').is_hidden()
+ tap('#mealList .qty-toggle');tap('#mealList .minus-one')
+ ok('state.meals[0].servings===1 && state.meals[0].kcal===143')
+ assert p.locator('#mealList .qty-options').is_hidden()
+ print('PASS compact quantity menu at 320/375/430 px, Escape, add/minus, and automatic collapse')
  tap('#mealList .name');noauto();assert p.locator('#saveManual').text_content()=='保存修改'
  tap('#closeModal')
  print('PASS fresh search, manual, restored draft, returning from details, edit: no autofocus; explicit taps + VisualViewport and in-place submit')

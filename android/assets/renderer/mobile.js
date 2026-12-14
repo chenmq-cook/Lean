@@ -4,6 +4,7 @@
   id('aboutLean').onclick = () => window.lean.about?.()
   // On Android back, dismiss only the topmost sheet before navigating away.
   window.leanBack = () => {
+    if (closeQuantityOptions()) return true
     if (window.leanBirthday?.dismiss()) return true
     if (window.leanPicker?.dismiss()) return true
     if (id('lightbox').style.display === 'flex') { closeLightbox(); return true }

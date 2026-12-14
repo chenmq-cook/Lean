@@ -178,7 +178,7 @@ public final class MainActivity extends Activity {
                     case "readImage": return reply(journal.readImage(a.getString(0)));
                     case "deleteImage": return reply(journal.discard(a.getString(0)));
                     case "about":
-                        String note="Lean · 1.5.15 Android 公开版\n记录保存在当前手机的应用私有目录，备份与导出使用系统文件选择器。\n\n"+asset("NOTICE.md")+"\n\n"+asset("LICENSE");
+                        String note="Lean · 1.5.16 Android 公开版\n记录保存在当前手机的应用私有目录，备份与导出使用系统文件选择器。\n\n"+asset("NOTICE.md")+"\n\n"+asset("LICENSE");
                         runOnUiThread(()->{ if(!gone) new AlertDialog.Builder(MainActivity.this).setTitle("许可与数据来源").setMessage(note).setPositiveButton("关闭",null).show(); });
                         return reply(true);
                     default: throw new IOException("不支持的操作");
