@@ -1,6 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+async function gpt(action,arg) {
+  const result = await ipcRenderer.invoke('lean-gpt:' + action,arg)
+  if (!result?.ok) throw Error(result?.message || 'GPT 助手暂不可用。')
+  return result.value
+}
+
 contextBridge.exposeInMainWorld('lean', {
+  gptStatus: (choose=false) => gpt('status',choose === true),
+  gptRun: ({model,effort,text}) => gpt('run',{model,effort,text}),
+  gptCancel: () => gpt('cancel'),
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),
   loadFoods: () => ipcRenderer.invoke('foods:load'),

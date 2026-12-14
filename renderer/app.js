@@ -3205,6 +3205,12 @@ async function boot() {
   renderSettings()
   setSaveStatus('saved')
   bootOk = true
+  // Read only on explicit request. No GPT settings, prompts or replies in snapshots.
+  window.LeanGPT?.init({
+    date: () => viewDate, today: todayKey,
+    summarize: options => window.LeanSummary.build(state, options),
+    period: () => statsPeriod === 'month' ? 30 : 7
+  })
   // 后台把老数据里的内嵌动态图搬成文件；失败了也不影响正常使用
   migrateInlineFeedImages().catch((err) => console.error('[Lean] 动态图片迁移失败', err))
 

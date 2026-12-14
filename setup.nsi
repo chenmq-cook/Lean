@@ -17,7 +17,7 @@ UninstallIcon "assets\app.ico"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "assets\wizard.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "安装 Lean 热量与体重"
-!define MUI_WELCOMEPAGE_TEXT "Lean 用来记录每天吃了什么、动了多少、体重怎么变，数据只存在你自己电脑上。$\r$\n$\r$\n安装会把程序放到你的用户目录，并在桌面和开始菜单建好快捷方式，不需要管理员权限。$\r$\n$\r$\n点「下一步」继续。"
+!define MUI_WELCOMEPAGE_TEXT "Lean 用来记录每天吃了什么、动了多少、体重怎么变，记录保存在本机。可选 GPT 助手只在你确认后向 OpenAI 发送提问。$\r$\n$\r$\n安装会把程序放到你的用户目录，并在桌面和开始菜单建好快捷方式，不需要管理员权限。$\r$\n$\r$\n点「下一步」继续。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

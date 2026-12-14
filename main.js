@@ -114,6 +114,36 @@ function runShots(win) {
   })
 }
 
+// Restrict only the new GPT IPC routes to this app's top-level page.
+// Keep the journal/backup lifecycle and storage schema unchanged.
+let gptWindow = null
+function wireGPT() {
+  const engine = require(path.join(__dirname, 'main', 'gpt.js'))
+  const { fileURLToPath } = require('node:url')
+  let inDialog = false
+  const commands = engine.handlers({
+    getWindow: () => gptWindow,
+    async exclusiveDialog(fn) {
+      if (inDialog || !gptWindow || gptWindow.isDestroyed()) throw Error('busy')
+      inDialog = true
+      try { return await fn() } finally { inDialog = false }
+    }
+  })
+  for (const [name, fn] of Object.entries({status: commands.gptStatus, run: commands.gptRun, cancel: commands.gptCancel})) {
+    ipcMain.handle('lean-gpt:' + name, async (e, arg) => {
+      try {
+        const wc = gptWindow?.webContents
+        if (!wc || wc.isDestroyed() || e.sender !== wc || e.senderFrame !== wc.mainFrame ||
+            fileURLToPath(e.senderFrame.url) !== RENDERER_INDEX) return {ok:false}
+        return {ok:true,value:await fn(arg)}
+      } catch (error) {
+        return {ok:false,message:error?.constructor?.name === 'UserError' ? error.message : 'GPT 助手暂不可用，请重试。'}
+      }
+    })
+  }
+  app.on('will-quit',() => engine.cancel())
+}
+
 function createWindow() {
   const quiet = process.env.LEAN_QUIET === '1'
   const shooting = !!(process.env.LEAN_SHOT_DIR || process.env.LEAN_SHOT)
@@ -141,6 +171,14 @@ function createWindow() {
     }
   })
 
+  gptWindow = win
+  const cancelGpt = () => require(path.join(__dirname, 'main', 'gpt.js')).cancel()
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', e => e.preventDefault())
+  win.webContents.on('did-start-navigation', cancelGpt)
+  win.webContents.on('render-process-gone', cancelGpt)
+  win.on('close', cancelGpt)
+  win.on('closed', () => { if (gptWindow === win) gptWindow = null })
   win.on('maximize', () => win.webContents.send('win:maxState', true))
   win.on('unmaximize', () => win.webContents.send('win:maxState', false))
 
@@ -672,6 +710,7 @@ if (!gotLock) {
 
   if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId(WINDOWS_APP_ID)
   app.whenReady().then(() => {
+    wireGPT()
     if (process.platform === 'win32' && app.isPackaged && !process.env.LEAN_USER_DATA) alignWindowsShortcuts()
     createWindow()
     app.on('activate', () => {

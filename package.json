@@ -1,12 +1,12 @@
 {
   "name": "lean",
   "productName": "Lean",
-  "version": "1.5.15",
+  "version": "1.5.17",
   "description": "热量、运动与体重记录",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test dev/storage-regression.cjs",
+    "test": "node --test dev/storage-regression.cjs dev/gpt.test.cjs dev/summary.test.cjs",
     "test:e2e": "node dev/e2e.mjs",
     "build:win": "node dev/build-win.cjs"
   },

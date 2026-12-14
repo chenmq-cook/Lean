@@ -1,0 +1,75 @@
+/* 与 Lean 的纸白底、牛油果绿导航共用色板。 */
+.lg-launch {
+  display:flex;align-items:center;gap:10px;margin-top:18px;padding:10px 12px;
+  color:#e3efdd;background:#214936;border:1px solid #446956;border-radius:11px;
+  font:500 14px "Segoe UI","Microsoft YaHei UI",sans-serif;cursor:pointer;white-space:nowrap
+}
+.lg-launch svg {width:20px;height:20px;stroke:#dbeac5;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;fill:none}
+.lg-launch:hover {background:#315b43}
+.lg-stats {display:flex;align-items:center;gap:15px}
+.lg-modal {
+  width:min(735px,94vw);max-height:calc(100vh - 76px);margin:auto;color:var(--text);
+  background:var(--card);border:1px solid #d2dece;border-radius:20px;line-height:1.6;
+  box-shadow:0 18px 64px #0a2f2344;overflow:hidden;-webkit-app-region:no-drag;
+}
+.lg-modal[open] {display:flex;flex-direction:column}
+.lg-modal::backdrop {background:#11251e62;backdrop-filter:blur(2px)}
+.lg-modal:is(.lg-pick,.lg-confirm)::backdrop {background:#142b223a}
+.lg-modal.lg-confirm {width:440px}
+.lg-modal :is(header,footer),.lg-modal .lg-line,.lg-modal .lg-tools,.lg-modal .lg-templates {
+  display:flex;align-items:center;justify-content:space-between;gap:12px
+}
+.lg-modal header,.lg-modal footer {flex:none;padding:14px 23px}
+.lg-modal header {border-bottom:1px solid var(--line)}
+.lg-modal h2 {font-size:18px;font-weight:650;letter-spacing:.01em;margin:0}
+.lg-modal footer {border-top:1px solid var(--line);background:#f6f8f1;justify-content:flex-end}
+.lg-modal footer span {margin-right:auto;overflow-wrap:anywhere;max-height:76px;overflow:auto;font-size:13px}
+.lg-body {min-height:0;display:grid;gap:12px;padding:16px 23px;overflow:auto;overscroll-behavior:contain;font-size:13px}
+.lg-modal :is(button,select,input,textarea) {font:inherit;color:inherit;line-height:1.5}
+.lg-modal :is(button,select,input[type=date],textarea) {padding:7px 12px;border-radius:10px;background:white;border:1px solid var(--line-strong)}
+.lg-modal :is(button,select,input) {cursor:pointer}
+.lg-modal button {line-height:1.35;font-size:13px;white-space:nowrap}
+.lg-modal button:disabled {cursor:default}
+.lg-modal button:hover:not(:disabled) {background:#e9efdf;border-color:#aac3ad}
+.lg-modal button.lg-primary {padding:10px 19px;color:white;background:var(--accent);border-color:var(--accent);font-weight:600}
+.lg-modal button.lg-primary:hover:not(:disabled){background:#1b4d38}
+.lg-modal button.lg-x {font-size:22px;width:32px;height:32px;display:grid;place-content:center;color:var(--accent);border:none;background:#edf2e8}
+.lg-modal textarea {width:100%;resize:vertical;min-height:70px;max-height:40vh;font-size:14px;user-select:text}
+.lg-modal textarea:focus {outline:2px solid var(--green);outline-offset:1px}
+.lg-modal textarea:read-only {background:#f7f9f3}
+.lg-modal details {padding:8px 12px;background:#f0f5eb;border-radius:12px}
+.lg-modal details[open]>*+* {margin-top:9px}
+.lg-modal summary {color:#24573c;cursor:pointer;font-weight:550}
+.lg-modal .lg-models {display:grid;grid-template-columns:3fr 2fr;gap:12px}
+.lg-modal .lg-models label,.lg-modal .lg-tools label {display:flex;align-items:center;gap:12px;white-space:nowrap}
+.lg-modal .lg-models select,.lg-modal .lg-tools :is(select,input) {flex:1;min-width:0}
+.lg-modal .lg-tools label {flex:1}
+.lg-modal .lg-tools label:nth-child(2) {flex:1.12}
+.lg-modal .lg-templates {justify-content:flex-start;gap:8px;flex-wrap:wrap}
+.lg-modal .lg-templates button {background:#eff4e8;border-color:#e6eadb;color:var(--accent);border-radius:20px}
+.lg-modal button.lg-add {color:var(--accent);background:#e1eddb;border-color:#cfdfcb;font-weight:600}
+.lg-modal .lg-scopes {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.lg-modal .lg-scopes label,.lg-modal .lg-detail {display:flex;align-items:center;gap:10px;cursor:pointer}
+.lg-modal .lg-scopes label {border-radius:12px;border:1px solid var(--line);padding:10px 15px;background:#fff}
+.lg-modal .lg-scopes label:has(:checked) {background:#eaf3e4;border-color:#95b597}
+.lg-modal .lg-scopes label:hover {border-color:#8aaa90}
+.lg-modal input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent)}
+.lg-modal .lg-hint,.lg-modal small {display:block;font-size:12px;color:var(--text-2)}
+.lg-modal .lg-error {color:#a4392c}
+.lg-modal .lg-result {padding:12px 15px;background:#f3f7ee;border-radius:12px}
+.lg-modal [data-gpt-output] {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:10px 0;font-size:14px}
+.lg-modal [data-gpt-command] {font:12px/1.45 Consolas,monospace}
+.lg-modal .lg-setup-row span {color:var(--text-2)}
+@supports (appearance:base-select) {
+  .lg-modal select,.lg-modal select::picker(select){appearance:base-select}
+  .lg-modal select::picker(select){border:1px solid var(--line-strong);border-radius:12px;padding:5px;max-height:34vh;box-shadow:0 7px 28px #0d31231c}
+  .lg-modal select option {padding:6px 10px;border-radius:8px}
+  .lg-modal select option:checked,.lg-modal select option:hover {background:#e8f0e0;color:var(--accent)}
+}
+@media(max-height:780px){
+  .lg-modal {max-height:calc(100vh - 42px)}
+  .lg-modal header,.lg-modal footer {padding:10px 20px}
+  .lg-body {gap:8px;padding:12px 20px}
+  .lg-modal textarea[data-gpt-input]{height:95px}
+  .lg-modal textarea[data-gpt-preview]{height:110px}
+}
