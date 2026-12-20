@@ -1,5 +1,7 @@
 <resources>
     <style name="LeanTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:alertDialogTheme">@style/LeanAlertDialog</item>
+        <item name="android:colorError">#FFB8AE</item>
         <item name="android:colorAccent">#B5DFA8</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
@@ -7,5 +9,15 @@
         <item name="android:navigationBarColor">#1B2B23</item>
         <item name="android:windowBackground">#111D18</item>
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <color name="dialog_surface">#1B2B23</color>
+    <style name="LeanAlertDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/lean_dialog_surface</item>
+        <item name="android:windowClipToOutline">true</item>
+        <item name="android:colorBackground">@color/dialog_surface</item>
+        <item name="android:textColorPrimary">#F0F6EA</item>
+        <item name="android:textColorSecondary">#C8D9CD</item>
+        <item name="android:colorAccent">#B6DDA2</item>
+        <item name="android:colorError">#FFB8AE</item>
     </style>
 </resources>

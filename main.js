@@ -2,21 +2,80 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 
-// 测试/截图时用独立的数据目录，避免和正在运行的那一份抢单实例锁
-if (app.isPackaged === false && !process.env.LEAN_USER_DATA && !process.env.LEAN_DATA_FILE) {
-  const devDir = path.join(app.getPath('appData'), 'Lean-Dev')
-  fs.mkdirSync(devDir, { recursive: true })
-  app.setPath('userData', devDir)
+// Keep the identity and the original on-disk account of the installed Lean.
+app.setName('Lean')
+const journalDir = app.isPackaged ? path.join(app.getPath('appData'),'Lean') :
+  process.env.LEAN_USER_DATA || path.join(app.getPath('appData'),'Lean-Dev')
+if(app.isPackaged){
+  app.setPath('userData',journalDir)
+  for (const k of Object.keys(process.env)) if(k.startsWith('LEAN_')) delete process.env[k]
+}else{
+  fs.mkdirSync(journalDir,{recursive:true})
+  app.setPath('userData',journalDir)
 }
-if (process.env.LEAN_USER_DATA) {
-  try {
-    fs.mkdirSync(process.env.LEAN_USER_DATA, { recursive: true })
-    app.setPath('userData', process.env.LEAN_USER_DATA)
-  } catch {}
+let journals
+const guestMode=()=>journals?.isGuest()===true
+const dataFile = () => guestMode()?path.join(journals.dir(),'data.json'):
+  (!app.isPackaged && process.env.LEAN_DATA_FILE || path.join(app.getPath('userData'),'data.json'))
+let upgradeBlocked = false
+const privateJournal = require(path.join(__dirname,'main','sync-intent-book.js'))
+const leanSettings = require(path.join(__dirname,'main','settings-journal.js'))
+let syncSession, syncRoot
+let syncGeneration = 0
+function wireSync() {
+  const syncOnline = require(path.join(__dirname, 'main', 'sync-online.js'))
+  const online = !upgradeBlocked && syncOnline.RELEASE_ONLINE
+  if (online) syncRoot = path.join(app.getPath('userData'), 'sync-stable-owner-v1')
+  syncSession = require(path.join(__dirname, 'main', 'sync-ipc.js')).register({
+    electron:require('electron'), index:RENDERER_INDEX, window:() => gptWindow, root:syncRoot,
+    mock:null,
+    online:online ? syncOnline.create() : null,
+    book:{
+      isGuest:guestMode,
+      emptyOwner:()=>journals?.emptyOwner()===true,
+      selectGuest(value){
+        if(!journals||journals.isGuest()===value)return false
+        if(storageMode!=='ready')throw Error('请先完成账本恢复')
+        journals.select(value)
+        storageMode='reloading'
+        syncGeneration++
+        emptyChoice=null
+        pickedBackup=''
+        return true
+      },
+      reopen() { return loadData() },
+      readJournal() {
+        if (storageMode !== 'ready') throw Error('not ready')
+        try{return privateJournal.split(checkedData(parseJournal(fs.readFileSync(dataFile()))))}
+        catch(e){
+          if(e.code!=='ENOENT')throw e
+          return {data:{version:3,meals:[],exercises:[],weights:[],customFoods:[],customExercises:[],favorites:[],feed:[]},intents:[]}
+        }
+      },
+      generation:() => syncGeneration,
+      backup(data) {
+        data=privateJournal.publicData(data)
+        fs.mkdirSync(syncRoot, {recursive:true, mode:0o700})
+        const file = path.join(syncRoot, 'before-sync-' + Date.now() + '-' + uidSuffix() + '.json')
+        writeBundle(file, data)
+        const saved = parseJournal(fs.readFileSync(file))
+        if (JSON.stringify(saved.data) !== JSON.stringify(data) ||
+            photoNames(data).some(n => !saved.photos[n])) throw Error('incomplete snapshot')
+      },
+      applySettings(data,intents=[]) {
+        // The new endpoint can update a verified handful of settings,
+        // never replace the current local journal or global cloud baseline.
+        saveData(privateJournal.sealed(data,intents))
+        syncGeneration++
+      },
+      apply(data, intents=[]) {
+        saveData(privateJournal.sealed(data,intents))
+        syncGeneration++
+        storageMode = 'reloading'
+      }
+    }
+  })
 }
-
-const dataFile = () =>
-  process.env.LEAN_DATA_FILE || path.join(app.getPath('userData'), 'data.json')
 
 const WINDOWS_APP_ID = 'Lean.Desktop.Journal'
 const appIcon = path.join(__dirname, 'assets', 'lean-avocado.ico')
@@ -151,10 +210,10 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1160,
     height: 800,
-    minWidth: 940,
-    minHeight: 660,
+    minWidth: 380,
+    minHeight: 480,
     backgroundColor: '#f7f7f8',
-    frame: false,
+    frame: true, // Native OS caption, drag and system controls; no renderer hit regions.
     title: 'Lean',
     icon: appIcon,
     autoHideMenuBar: true,
@@ -171,6 +230,8 @@ function createWindow() {
     }
   })
 
+  if (process.platform !== 'darwin') win.removeMenu()
+
   gptWindow = win
   const cancelGpt = () => require(path.join(__dirname, 'main', 'gpt.js')).cancel()
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -181,7 +242,8 @@ function createWindow() {
   win.webContents.on('did-start-navigation', cancelGpt)
   win.webContents.on('render-process-gone', cancelGpt)
   win.on('close', cancelGpt)
-  win.on('closed', () => { if (gptWindow === win) gptWindow = null })
+  win.on('closed', () => { if (gptWindow === win) { syncSession?.reset(); gptWindow = null } })
+  win.on('render-process-gone', () => syncSession?.reset())
   win.on('maximize', () => win.webContents.send('win:maxState', true))
   win.on('unmaximize', () => win.webContents.send('win:maxState', false))
 
@@ -315,7 +377,7 @@ function rememberEmpty(raw) {
   const dest = dataFile() + '.empty-ok'
   const tmp = dest + '.' + uidSuffix()
   fs.writeFileSync(tmp, emptyStamp(raw, nearby), {flag:'wx'})
-  fs.renameSync(tmp, dest)
+  require('./main/atomic-publish')(tmp, dest)
 }
 function protectOriginals() {
   // Even if a later ordinary save rotates .bak, the original bytes remain available.
@@ -329,6 +391,7 @@ function protectOriginals() {
   }
 }
 function loadData() {
+  if(upgradeBlocked)return {backupFailed:true,reason:'未能验证升级前备份，原记录未改动。'}
   emptyChoice = null
   storageMode = 'recovery'
   const file = dataFile()
@@ -369,15 +432,34 @@ function loadData() {
           reason:issue || (data ? '当前记录为空，但同一目录还有历史文件。' : '未找到当前记录，但同一目录还有历史文件。')}
       }
     }
-    if (data && (Number(data.version) || 1) < 3) {
+    const target=data?.profile?.calTarget
+    let deficit
+    if(Number.isFinite(target)&&target>0){
+      const p={sex:'male',age:25,height:175,activity:1.375,...data.profile}
+      const now=new Date(),today=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
+      let latest
+      for(const w of data.weights||[])if(w&&w.date<=today&&Number.isFinite(Number(w.kg))&&Number(w.kg)>0&&(!latest||w.date>=latest.date))latest=w
+      const bmr=Math.round(10*(latest?Number(latest.kg):70)+6.25*p.height-5*p.age+(p.sex==='male'?5:-161))
+      const baseline=Number.isSafeInteger(p.tdeeOverride)&&p.tdeeOverride>0&&p.tdeeOverride<=100000?p.tdeeOverride:Math.round(bmr*p.activity)
+      const nextDeficit=Math.round(baseline-target)
+      // Old profile fields can be incomplete. Keep the original limit/file
+      // when no finite migration exists; that is not a backup failure.
+      if(Number.isSafeInteger(nextDeficit))deficit=nextDeficit
+    }
+    if (data && ((Number(data.version) || 1) < 3 || deficit!==undefined)) {
       try {
         const backup = path.join(path.dirname(file), 'data-before-v3-' + hashBytes(raw) + '.json')
         if (!fs.existsSync(backup)) fs.writeFileSync(backup, raw, {flag:'wx'})
         if (!fs.readFileSync(backup).equals(raw)) throw Error('升级备份校验失败')
+        if(deficit!==undefined){
+          data.profile.deficit=deficit
+          delete data.profile.calTarget
+          saveData(data,true)
+        }
       } catch { return { backupFailed:true } }
     }
     storageMode = 'ready'
-    return data
+    return privateJournal.publicData(data)
   } catch (err) {
     if (err instanceof NewerDataVersion) {
       storageMode = 'upgrade'
@@ -407,6 +489,7 @@ ipcMain.handle('data:keepEmpty', () => {
 })
 
 function saveData(data, restoring = false) {
+  if(upgradeBlocked)throw Error('升级备份未完成，未写入记录')
   if (storageMode === 'upgrade') throw Error('请先升级 Lean')
   if (!restoring && storageMode !== 'ready') throw Error('记录处于恢复模式')
   checkedData(data)
@@ -414,17 +497,18 @@ function saveData(data, restoring = false) {
   fs.mkdirSync(path.dirname(file), { recursive:true })
   const tmp = file + '.' + uidSuffix() + '.tmp'
   const raw = Buffer.from(JSON.stringify(data, null, 2))
-  fs.writeFileSync(tmp, raw, {flag:'wx'})
+  const fd = fs.openSync(tmp,'wx',0o600)
+  try { fs.writeFileSync(fd,raw); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
   if (!restoring && fs.existsSync(file)) {
     const previous = fs.readFileSync(file)
     // Don't rotate a useful .bak out simply by closing an unchanged, empty journal.
     if (journalCount(checkedData(parseJournal(previous))) || !fs.existsSync(file + '.bak')) {
       const stage = file + '.bak.' + uidSuffix() + '.tmp'
       fs.writeFileSync(stage,previous,{flag:'wx'})
-      fs.renameSync(stage, file + '.bak')
+      require('./main/atomic-publish')(stage, file + '.bak')
     }
   }
-  fs.renameSync(tmp, file)
+  require('./main/atomic-publish')(tmp, file)
   storageMode = 'ready'
   if (!journalCount(data)) {
     try { rememberEmpty(raw) } catch { /* 下一次启动重新核对，不自动恢复 */ }
@@ -467,9 +551,33 @@ function autoSnapshot() {
 }
 
 ipcMain.handle('data:load', () => loadData())
-ipcMain.handle('data:save', (_event, data) => {
+ipcMain.handle('data:save', (event, data, actions=[], previewEpoch) => {
+  if (!Array.isArray(actions)) throw Error('记录操作无效')
+  if (actions.length || previewEpoch!==undefined) {
+    const wc=gptWindow?.webContents
+    if(!wc || wc.isDestroyed() || event?.sender!==wc || event?.senderFrame!==wc.mainFrame ||
+      require('node:url').fileURLToPath(event.senderFrame.url)!==RENDERER_INDEX) throw Error('记录页面无效')
+  }
+  data=privateJournal.publicData(data)
   if (storageMode === 'ready') autoSnapshot()
-  return saveData(data)
+  let changed=false
+  if (guestMode()) {
+    // A guest action must never qualify an intent against the owner's base.
+    if(storageMode!=='ready')throw Error('正在切换账本')
+    const old=fs.existsSync(dataFile())?checkedData(parseJournal(fs.readFileSync(dataFile()))):{}
+    data=leanSettings.transferSettings(data,old)
+  }else if (syncSession && storageMode === 'ready' && fs.existsSync(dataFile())) {
+    const original=checkedData(parseJournal(fs.readFileSync(dataFile())))
+    const prior=privateJournal.split(original)
+    data=syncSession.prepareSave(prior,checkedData(data),actions)
+    changed=JSON.stringify(data)!==JSON.stringify(original)
+  }else if(syncSession && storageMode==='ready')data=leanSettings.withoutSettings(data)
+  const ok=saveData(data)
+  if(changed)syncGeneration++
+  // This is not a write permission. Start the existing authenticated GET
+  // only after fsync + atomic rename of a foreground, closed-form edit.
+  if(changed&&Number.isSafeInteger(previewEpoch)&&!actions.length)syncSession?.prefetch(previewEpoch)
+  return ok
 })
 ipcMain.handle('foods:load', () => loadJson('data/foods.json'))
 ipcMain.handle('exercises:load', () => loadJson('data/exercises.json'))
@@ -485,6 +593,7 @@ ipcMain.handle('win:isMaximized', (event) => { const w = BrowserWindow.fromWebCo
 const imagesDir = () => path.join(path.dirname(dataFile()), 'images')
 // 老版本把图存在 userData 根下的 images/，升级后检查一次，有就搬过来
 function migrateOldImages() {
+  if(guestMode())return 0
   try {
     const oldDir = path.join(app.getPath('userData'), 'images')
     const newDir = imagesDir()
@@ -506,6 +615,7 @@ function migrateOldImages() {
 }
 
 ipcMain.handle('images:add', async (_event, dataUrl) => {
+  if(upgradeBlocked)return {ok:false,error:'升级备份未完成，未写入图片'}
   if (storageMode !== 'ready') return {ok:false, error:'记录处于只读模式'}
   migrateOldImages()
   const m = new RegExp('^data:image/(png|jpeg|webp);base64,(.+)$').exec(String(dataUrl || ''))
@@ -611,7 +721,7 @@ ipcMain.handle('data:export', async (_event, csv, suggested) => {
 
 /** 备份设置：单独一个小文件，和 data.json 放一起，不污染业务数据 */
 function backupCfgFile() {
-  return path.join(app.getPath('userData'), 'backup.json')
+  return path.join(guestMode()?journals.dir():app.getPath('userData'), 'backup.json')
 }
 
 function readBackupCfg() {
@@ -653,6 +763,7 @@ function photoNames(data) {
 }
 
 function writeBundle(target, data) {
+  data=privateJournal.publicData(data)
   const photos = {}
   for (const name of photoNames(data)) {
     const file = path.join(imagesDir(), name)
@@ -661,7 +772,7 @@ function writeBundle(target, data) {
   }
   const tmp = target + '.tmp'
   fs.writeFileSync(tmp, JSON.stringify({ format: 'Lean-backup-1', data, photos }), 'utf8')
-  fs.renameSync(tmp, target)
+  require('./main/atomic-publish')(tmp, target)
 }
 
 function doBackup(dir) {
@@ -753,6 +864,7 @@ function availableBackups() {
   if (storageMode === 'recovery' && fs.existsSync(dataFile())) {
     local.push({name:path.basename(dataFile()),path:dataFile(),local:true,label:'当前主文件'})
   }
+  if (syncRoot&&!guestMode()) local.push(...require('./main/sync-ipc.js').listSnapshots(syncRoot))
   for (const item of local) {
     try { item.mtime = fs.statSync(item.path).mtime.toISOString() } catch {}
   }
@@ -773,7 +885,7 @@ function readBackup(file) {
   const digest = hashBytes(source)
   const raw = parseJournal(source)
   const bundled = raw?.format === 'Lean-backup-1'
-  const obj = bundled ? raw.data : raw
+  const obj = privateJournal.publicData(bundled ? raw.data : raw)
   // Unknown legacy list shape: never guess its contents or silently discard them.
   // A manual repair can preserve the original in a separate field and recover the journal.
   let repair = false
@@ -798,6 +910,7 @@ ipcMain.handle('backup:inspect', (_e, file) => {
 })
 
 ipcMain.handle('backup:restore', (_e, file, digest) => {
+  if(upgradeBlocked)return {ok:false,error:'升级备份未完成，未恢复记录'}
   if (storageMode === 'upgrade') return { ok: false, error: '请先升级 Lean' }
   try {
     const b = readBackup(file)
@@ -819,7 +932,19 @@ ipcMain.handle('backup:restore', (_e, file, digest) => {
         fs.writeFileSync(dst, bytes, {flag:'wx'})
       }
     }
-    saveData(b.data, true)
+    const marker=dataFile()+'.restore-pending'
+    const digestNext=hashBytes(Buffer.from(JSON.stringify(b.data,null,2)))
+    const fd=fs.openSync(marker,'wx',0o600)
+    try{fs.writeFileSync(fd,digestNext);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+    try{saveData(b.data,true)}
+    catch(error){fs.unlinkSync(marker);throw error}
+    syncGeneration++
+    try{finishRestore()}
+    catch{
+      syncSession?.reset()
+      storageMode='recovery'
+      return {ok:false,error:'账本已恢复，同步状态尚未重置。请重启 Lean 完成核对。'}
+    }
     // The old renderer must not save its stale state if navigation is interrupted.
     if (_e?.sender && digest) storageMode = 'reloading'
     emptyChoice = null
@@ -827,6 +952,16 @@ ipcMain.handle('backup:restore', (_e, file, digest) => {
   } catch (err) { return { ok: false, error: err.message } }
 })
 
+function finishRestore(){
+  const marker=dataFile()+'.restore-pending'
+  if(!fs.existsSync(marker))return
+  const expected=fs.readFileSync(marker,'utf8')
+  if(fs.existsSync(dataFile())&&hashBytes(fs.readFileSync(dataFile()))===expected){
+    if(!syncSession)throw Error('同步状态暂不可用')
+    if(!guestMode())syncSession.restored()
+  }
+  fs.unlinkSync(marker)
+}
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -841,8 +976,18 @@ if (!gotLock) {
 
   if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId(WINDOWS_APP_ID)
   app.whenReady().then(() => {
+    // A successful immutable snapshot is required before the app can rotate
+    // .bak, migrate the journal or edit attachments in the existing profile.
+    try {
+      if(!app.isPackaged&&process.env.LEAN_DATA_FILE)
+        require('./main/preupgrade-archive').protectStartup(path.dirname(dataFile()),app.getVersion())
+      else journals=require('./main/journal-mode').open(journalDir,app.getVersion())
+    }
+    catch { upgradeBlocked=true }
     wireGPT()
-    if (process.platform === 'win32' && app.isPackaged && !process.env.LEAN_USER_DATA) alignWindowsShortcuts()
+    wireSync()
+    if(!upgradeBlocked)try{finishRestore()}catch{syncSession?.reset();upgradeBlocked=true}
+    if(process.platform==='win32'&&app.isPackaged)alignWindowsShortcuts()
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

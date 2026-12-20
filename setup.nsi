@@ -1,65 +1,60 @@
-﻿Unicode true
+Unicode true
 !include "MUI2.nsh"
-
-Name "Lean 热量与体重"
-OutFile "dist\Lean-${VERSION}-setup.exe"
+!include "x64.nsh"
+Name "Lean"
+OutFile "${SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\Lean"
 InstallDirRegKey HKCU "Software\Lean" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-
-!define MUI_ICON "assets\app.ico"
-!define MUI_UNICON "assets\app.ico"
-Icon "assets\app.ico"
-UninstallIcon "assets\app.ico"
+VIProductVersion "${PRODUCT_VERSION}.0"
+VIFileVersion "${PRODUCT_VERSION}.0"
+VIAddVersionKey /LANG=2052 "ProductName" "Lean"
+VIAddVersionKey /LANG=2052 "FileDescription" "Lean Windows x64 安装程序"
+VIAddVersionKey /LANG=2052 "FileVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "Lean contributors, MIT License"
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEFINISHPAGE_BITMAP "assets\wizard.bmp"
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "assets\wizard.bmp"
-
-!define MUI_WELCOMEPAGE_TITLE "安装 Lean 热量与体重"
-!define MUI_WELCOMEPAGE_TEXT "Lean 用来记录每天吃了什么、动了多少、体重怎么变，记录保存在本机。可选 GPT 助手只在你确认后向 OpenAI 发送提问。$\r$\n$\r$\n安装会把程序放到你的用户目录，并在桌面和开始菜单建好快捷方式，不需要管理员权限。$\r$\n$\r$\n点「下一步」继续。"
+!define MUI_WELCOMEPAGE_TITLE "安装 Lean ${PRODUCT_VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "Lean 是饮食、运动与体重记录应用。安装后用派发的账号密码登录即可使用；没有网络时也可以离线记录，联网后自动同步。$\r$\n$\r$\n升级安装不会删除本机已有的记录数据。安装前请先退出正在运行的 Lean。"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Lean.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 Lean"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\Lean.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "现在运行 Lean"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+!define UNKEY "Software\Microsoft\Windows\Uninstall\Lean"
 
 Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "Lean 需要 64 位 Windows。" /SD IDOK
+    Abort
+  ${EndIf}
+  SetShellVarContext current
   FindWindow $0 "" "Lean"
-  StrCmp $0 0 done
-  MessageBox MB_OK "Lean 正在运行，请先退出，再点「确定」继续安装。"
+  IntCmp $0 0 done
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Lean 正在运行，请先退出 Lean 再安装。" /SD IDOK
+  Abort
   done:
 FunctionEnd
 
-; 安装结束时把桌面快捷方式指向「程序实际被装到的位置」。
-; 静默安装（/S /D=自定义目录）时，如果不做这一步，桌面 .lnk 会指向
-; $INSTDIR 以外的临时测试目录，导致卸载后桌面快捷方式失效。
-Function .onInstSuccess
-  Delete "$DESKTOP\Lean.lnk"
-  CreateDirectory "$SMPROGRAMS\Lean"
-  CreateShortcut "$DESKTOP\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico" 0
-  CreateShortcut "$SMPROGRAMS\Lean\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico" 0
-FunctionEnd
-
-Section "Lean（必需）" SecMain
+Section "Lean"
   SetOutPath "$INSTDIR"
+  SetOverwrite on
   File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-
-  CreateShortcut "$DESKTOP\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico" 0
   CreateDirectory "$SMPROGRAMS\Lean"
-  CreateShortcut "$SMPROGRAMS\Lean\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico" 0
-  CreateShortcut "$SMPROGRAMS\Lean\卸载 Lean.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
-
+  CreateShortcut "$SMPROGRAMS\Lean\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico"
+  CreateShortcut "$DESKTOP\Lean.lnk" "$INSTDIR\Lean.exe" "" "$INSTDIR\resources\app\assets\app.ico"
   WriteRegStr HKCU "Software\Lean" "InstallDir" "$INSTDIR"
-  !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lean"
-  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Lean 热量与体重"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "Lean"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Lean"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Lean contributors"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\resources\app\assets\app.ico"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
@@ -68,15 +63,13 @@ Section "Lean（必需）" SecMain
 SectionEnd
 
 Section "Uninstall"
+  SetShellVarContext current
+  !include "${DELETE_PAYLOAD}"
   Delete "$DESKTOP\Lean.lnk"
-  RMDir /r "$SMPROGRAMS\Lean"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lean"
+  Delete "$SMPROGRAMS\Lean\Lean.lnk"
+  RMDir "$SMPROGRAMS\Lean"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "Software\Lean"
-
-  IfSilent noData
-  MessageBox MB_YESNO|MB_ICONQUESTION "要连记录数据一起删除吗？$\r$\n（选「是」会删掉所有饮食、运动和体重记录；选「否」只卸载程序，以后重装数据还在。）" IDNO noData
-  RMDir /r "$APPDATA\Lean"
-  noData:
-
-  RMDir /r "$INSTDIR"
 SectionEnd

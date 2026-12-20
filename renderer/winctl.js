@@ -19,6 +19,8 @@
     if (e.target.closest('button, select, input, .datepop, .win-controls')) return
     ctl.toggleMaximize().then(render)
   }
+  var caption = document.getElementById('windowDrag')
+  if (caption) caption.addEventListener('dblclick', onDbl)
   var topbar = document.querySelector('.topbar')
   if (topbar) topbar.addEventListener('dblclick', onDbl)
   var brand = document.querySelector('.brand')

@@ -1,6 +1,8 @@
 <resources>
     <color name="icon_bg">#F3F5E9</color>
     <style name="LeanTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:alertDialogTheme">@style/LeanAlertDialog</item>
+        <item name="android:colorError">#943833</item>
         <item name="android:colorAccent">#285B41</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
@@ -8,5 +10,15 @@
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowBackground">#F5F7F3</item>
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <color name="dialog_surface">#FFFFFF</color>
+    <style name="LeanAlertDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/lean_dialog_surface</item>
+        <item name="android:windowClipToOutline">true</item>
+        <item name="android:colorBackground">@color/dialog_surface</item>
+        <item name="android:textColorPrimary">#204131</item>
+        <item name="android:textColorSecondary">#466652</item>
+        <item name="android:colorAccent">#286046</item>
+        <item name="android:colorError">#943833</item>
     </style>
 </resources>

@@ -1,9 +1,32 @@
 ;(() => {
   'use strict'
   const id = k => document.getElementById(k)
-  id('aboutLean').onclick = () => window.lean.about?.()
+  const prefKey='lean.android.appearance.font-size.v1'
+  const sizes=new Map([['small','小'],['standard','标准'],['large','大']])
+  const options=document.querySelectorAll('#settingsAppearance input[name="lean-mobile-font-size"]')
+  const font=value=>{
+    const choice=sizes.has(value)?value:'standard'
+    document.documentElement.dataset.leanFontSize=choice
+    id('appearanceFontSummary').textContent='字体大小 · '+sizes.get(choice)
+    options.forEach(input=>{input.checked=input.value===choice})
+  }
+  let stored
+  try{stored=localStorage.getItem(prefKey)}catch{}
+  font(stored)
+  options.forEach(input=>input.addEventListener('change',()=>{
+    if(!input.checked||!sizes.has(input.value))return
+    font(input.value)
+    const status=id('appearanceFontStatus')
+    let saved=false
+    try{localStorage.setItem(prefKey,input.value);saved=localStorage.getItem(prefKey)===input.value}catch{}
+    status.hidden=saved
+    status.textContent=saved?'':'已临时调整，未能保存。重新打开后可能恢复原设置。'
+  }))
+  id('aboutLean').onclick = () => id('leanAboutDialog').showModal()
+  id('leanAboutClose').onclick = () => id('leanAboutDialog').close()
   // On Android back, dismiss only the topmost sheet before navigating away.
   window.leanBack = () => {
+    if(id('leanAboutDialog').open){id('leanAboutDialog').close();return true}
     if (closeQuantityOptions()) return true
     if (window.leanBirthday?.dismiss()) return true
     if (window.leanPicker?.dismiss()) return true
@@ -12,7 +35,8 @@
     for (const [panel,button] of [['promptModal','promptClose'],['restoreModal','closeRestore'],['postModal','postClose'],['cfModal','closeCf'],['ceModal','closeCe'],['modal','closeModal'],['exModal','closeEx']]) {
       if (id(panel).classList.contains('on')) { id(button).click(); return true }
     }
-    if (!id('goalForm').hidden) { id('cancelGoal').click(); return true }
+    if (id('view-weight').classList.contains('active') && !id('goalForm').hidden) { id('cancelGoal').click(); return true }
+    if (window.leanSettingsBack?.()) return true
     if (!id('view-today').classList.contains('active') && bootOk) { activateView('today'); return true }
     return false
   }

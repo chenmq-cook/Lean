@@ -1,0 +1,84 @@
+/* Colors and spacing are scoped to the account surface; journal styles untouched. */
+.leanAcct,[data-lean-account-panel]{
+  --lac-paper:#fafcf8;--lac-panel:#f1f6ef;--lac-border:#dce7de;--lac-input:#fff;
+  --lac-ink:#20382c;--lac-muted:#4e6156;--lac-green:#25624b;--lac-hover:#1d503d;
+  --lac-focus:#287c5d;--lac-pill:#ecf3ed;--lac-alert:#9c3232;--lac-alert-bg:#fcf0ed;
+  --lac-shadow:0 10px 26px rgba(36,73,51,.055);--lac-radius:20px;
+  color:var(--lac-ink);
+}
+@media(prefers-color-scheme:dark){
+  .leanAcct,[data-lean-account-panel]{--lac-paper:#19261f;--lac-panel:#23312a;--lac-border:#35483d;
+    --lac-input:#15221a;--lac-ink:#ecf7ed;--lac-muted:#baccc0;--lac-green:#9ddab8;--lac-hover:#b6e7c9;
+    --lac-focus:#a3e8c8;--lac-pill:#2c4134;--lac-alert:#ffd0cb;--lac-alert-bg:#512f2f;
+    --lac-button-text:#173427;--lac-shadow:none}
+}
+.leanAcct{
+  box-sizing:border-box;margin:0 0 14px;padding:15px 17px;
+  border:1px solid var(--lac-border);border-radius:var(--lac-radius);
+  background:linear-gradient(110deg,var(--lac-paper),var(--lac-panel));box-shadow:var(--lac-shadow);
+  display:flex;align-items:center;justify-content:space-between;gap:12px 16px;min-width:0;
+}
+.leanAcct-top{display:flex;gap:12px;align-items:center;min-width:0}
+.leanAcct-icon{flex:0 0 40px;display:grid;place-items:center;width:40px;height:40px;
+  background:var(--lac-pill);color:var(--lac-green);border:1px solid var(--lac-border);border-radius:13px}
+.leanAcct-icon svg{height:23px;width:23px}
+.leanAcct-copy{min-width:0}
+.leanAcct-category{font-size:.94rem;line-height:1.35;font-weight:720;color:var(--lac-ink)}
+.leanAcct-state{display:flex;align-items:center;gap:5px 9px;flex-wrap:wrap;margin-top:3px;min-width:0}
+.leanAcct-pill{color:var(--lac-green);background:var(--lac-pill);border:1px solid var(--lac-border);
+  border-radius:999px;padding:2px 7px;font-size:.73rem;font-weight:740;line-height:1.25;letter-spacing:.02em;white-space:nowrap}
+.leanAcct[data-state=expired] .leanAcct-pill,.leanAcct[data-state=attention] .leanAcct-pill{
+  color:var(--lac-alert);background:var(--lac-alert-bg)}
+.leanAcct-note{margin:0;color:var(--lac-muted);font-size:.79rem;line-height:1.45;overflow-wrap:anywhere}
+.leanAcct-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap;max-width:100%}
+.leanAcct-button,[data-lean-account-panel] [data-lean-account-action]{
+  box-sizing:border-box;font:inherit;line-height:1.35;font-weight:700;min-height:42px;
+  border:1px solid transparent;border-radius:12px;padding:8px 13px;
+  white-space:normal;overflow-wrap:anywhere;text-align:center;cursor:pointer;
+}
+.leanAcct-button[hidden]{display:none}
+.leanAcct .leanAcct-primary,[data-lean-account-panel] [data-lean-account-action=primary]{
+  background:var(--lac-green);color:var(--lac-button-text,#fff);border-color:var(--lac-green)}
+.leanAcct .leanAcct-primary:hover,[data-lean-account-panel] [data-lean-account-action=primary]:hover{background:var(--lac-hover)}
+.leanAcct .leanAcct-secondary,[data-lean-account-panel] [data-lean-account-action=secondary]{
+  background:var(--lac-paper);color:var(--lac-ink);border-color:var(--lac-border)}
+.leanAcct .leanAcct-secondary:hover,[data-lean-account-panel] [data-lean-account-action=secondary]:hover{background:var(--lac-panel)}
+.leanAcct-button:focus-visible,[data-lean-account-panel] :is(button,a,input,textarea,select):focus-visible{
+  outline:2px solid var(--lac-focus);outline-offset:2px}
+[data-lean-account-panel] button:disabled{opacity:.62;cursor:default}
+[data-lean-account-panel] [data-lean-account-card]{
+  box-sizing:border-box;max-width:40rem;padding:clamp(14px,3vw,25px);
+  border:1px solid var(--lac-border);border-radius:var(--lac-radius);
+  background:var(--lac-paper);box-shadow:var(--lac-shadow);
+}
+[data-lean-account-panel] [data-lean-account-heading]{margin:0;font-size:clamp(1.22rem,3vw,1.5rem);line-height:1.32;font-weight:740;}
+[data-lean-account-panel] [data-lean-account-intro]{color:var(--lac-muted);margin:6px 0 17px;line-height:1.45;font-size:.9rem}
+[data-lean-account-panel] [data-lean-account-form]{display:grid;gap:12px;margin:0;min-width:0}
+[data-lean-account-panel] [data-lean-account-form][hidden]{display:none}
+[data-lean-account-panel] [data-lean-account-field]{display:grid;gap:4px;min-width:0;font-size:.88rem;font-weight:670}
+[data-lean-account-panel] [data-lean-account-input]{
+  box-sizing:border-box;width:100%;min-width:0;min-height:46px;padding:9px 12px;border:1px solid var(--lac-border);
+  border-radius:12px;background:var(--lac-input);color:var(--lac-ink);font-size:1rem;line-height:1.38;
+  scroll-margin-block:24px;overflow-wrap:anywhere;
+}
+[data-lean-account-panel] [data-lean-account-input][aria-invalid=true]{border-color:var(--lac-alert)}
+[data-lean-account-panel] [data-lean-account-error]{margin:2px 0;color:var(--lac-alert);font-size:.86rem;line-height:1.45;overflow-wrap:anywhere}
+[data-lean-account-panel] [data-lean-account-actions]{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+[data-lean-account-panel] [data-lean-account-capability]{color:var(--lac-muted);font-size:.85rem;line-height:1.5;overflow-wrap:anywhere}
+@media(max-width:640px){
+  .leanAcct{display:grid;justify-content:stretch;padding:11px 12px;gap:10px}
+  .leanAcct-icon{flex-basis:36px;width:36px;height:36px;border-radius:11px}
+  .leanAcct-top{gap:9px}.leanAcct-actions{justify-content:flex-start}
+  .leanAcct-button,[data-lean-account-panel] [data-lean-account-action]{min-height:44px}
+}
+@media(max-width:330px){
+  .leanAcct-actions>[type=button],[data-lean-account-panel] [data-lean-account-actions]>button{flex:1 1 100%}
+}
+
+/* The existing Windows toolbar keeps primary and status text horizontal. */
+@media(max-width:620px){
+  .save-status{flex-shrink:0}
+  .btn-save,#saveText{white-space:nowrap}
+  .topbar{gap:6px}
+  .date-nav .date{min-width:0}
+}

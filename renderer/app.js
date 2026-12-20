@@ -39,7 +39,7 @@ let foods = []
 let exerciseLib = []
 let selectedFood = null
 let selectedEx = null
-let editingId = null
+let editingMeal = null
 let editingCustomFood = null
 let editingCustomEx = null
 let viewDate = ''
@@ -56,8 +56,7 @@ const $ = (id) => document.getElementById(id)
 const pad = (n) => String(n).padStart(2, '0')
 
 function todayKey() {
-  const d = new Date()
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return new Date(Date.now()+8*3600000).toISOString().slice(0,10)
 }
 
 function parseDay(key) {
@@ -95,23 +94,49 @@ function uid() {
   return 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
 
+// A closing modal can remain focusable for its exit animation. Never let a
+// late autofocus timer bring a hidden field back into the sync edit guard.
+// A new request supersedes older ones for that modal (including tab switches).
+const modalFocusTimers=new WeakMap()
+function focusWhenOpen(id,delay,select=false) {
+  const target=$(id),modal=target?.closest('.modal')
+  if(!modal)return
+  clearTimeout(modalFocusTimers.get(modal))
+  modalFocusTimers.set(modal,setTimeout(()=>{
+    modalFocusTimers.delete(modal)
+    if(!modal.classList.contains('on') || !target.isConnected || !target.getClientRects().length ||
+       target.disabled || target.closest('[inert], [hidden]') || document.hidden)return
+    const active=document.activeElement
+    if(active!==target && active?.matches('input,textarea,select,[contenteditable=true]'))return
+    if([...document.querySelectorAll('.modal.on')].some(other=>other!==modal))return
+    target.focus()
+    if(select)target.select()
+  },delay))
+}
+
 function toast(msg, opts) {
-  const el = $('toast')
   const act = (opts && opts.action) || null
+  // A background failure must not remove a still-valid undo button.
+  const el = $(act ? 'toast' : 'toastError')
   el.innerHTML = `<span class="toast-msg">${escapeHtml(msg)}</span>` + (act ? '<button class="toast-act">撤销</button>' : '')
   el.classList.add('on')
   clearTimeout(el._t)
   let undone = false
   if (act) {
-    el.querySelector('.toast-act').onclick = () => {
+    el.querySelector('.toast-act').onclick = (event) => {
       if (undone) return
       undone = true
       el.classList.remove('on')
       clearTimeout(el._t)
-      act.run()
+      el.replaceChildren()
+      act.run(event)
     }
   }
-  el._t = setTimeout(() => el.classList.remove('on'), act ? 6000 : 1600)
+  el._t = setTimeout(() => {
+    undone = true
+    el.classList.remove('on')
+    if (act) el.replaceChildren()
+  }, act ? 6000 : 1600)
 }
 
 function escapeHtml(s) {
@@ -139,7 +164,7 @@ async function refreshBackupInfo() {
 }
 
 function defaultMeal() {
-  const h = new Date().getHours()
+  const h = new Date(Date.now()+8*3600000).getUTCHours()
   if (h < 10) return 'breakfast'
   if (h < 15) return 'lunch'
   if (h < 21) return 'dinner'
@@ -148,20 +173,19 @@ function defaultMeal() {
 
 /* ---------------- profile / targets ---------------- */
 
-function latestWeight() {
+function latestWeight(weights = state.weights) {
   const today = todayKey()
   let latest = null
-  for (const w of state.weights) {
-    if (w.date <= today && Number(w.kg) > 0 && (!latest || w.date >= latest.date)) latest = w
+  for (const w of weights) {
+    if (w && typeof w.date === 'string' && w.date <= today && Number.isFinite(Number(w.kg)) && Number(w.kg) > 0 && (!latest || w.date >= latest.date)) latest = w
   }
   return latest ? Number(latest.kg) : null
 }
 
 function bodyWeight() { return latestWeight() ?? 70 }
 
-function bmr() {
-  const p = state.profile
-  const base = 10 * bodyWeight() + 6.25 * p.height - 5 * p.age
+function bmr(p = state.profile, weight = bodyWeight()) {
+  const base = 10 * weight + 6.25 * p.height - 5 * p.age
   return Math.round(p.sex === 'male' ? base + 5 : base - 161)
 }
 
@@ -184,9 +208,6 @@ function currentGoal() {
     exerciseCredit: Number(state.profile.exerciseCredit ?? 0.8),
     kcalFuzz: calorieFuzz(), kcalLow: calorieLow()
   }
-}
-function rememberGoals() {
-  return bootOk && !restoring && !window.lean.reloaded && window.LeanGoals.remember(state, todayKey(), currentGoal())
 }
 function goalOn(date) {
   const today = todayKey()
@@ -223,7 +244,7 @@ function setSaveStatus(kind) {
     el.textContent = '保存失败 · 点这里重试'
   } else {
     const d = new Date()
-    el.textContent = `已保存 ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    el.textContent = `已存本机 ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   el.disabled = kind !== 'error'
   el.classList.toggle('err', kind === 'error')
@@ -231,26 +252,90 @@ function setSaveStatus(kind) {
 }
 
 /** 存盘前统一盖上当前结构版本号，老版本数据会被 migrateData 先补成新结构 */
+let persistedSettings={}, displaySettingDraft={}
+function captureRawSettings(source, migrated) {
+  const raw = Object.fromEntries(['profile','goalHistory'].filter(k=>Object.hasOwn(source||{},k))
+    .map(k=>[k,structuredClone(source[k])]))
+  // Only carry the explicit v1 conversion. Defaults shown on screen are not saved settings.
+  if (migrated && Object.hasOwn(raw.profile || {}, 'calTarget') && !Object.hasOwn(migrated.profile, 'calTarget')) {
+    delete raw.profile.calTarget
+    raw.profile.deficit = migrated.profile.deficit
+  }
+  return raw
+}
+function projectSettingsView(redraw=true) {
+  const loaded=migrateData({version:DATA_VERSION,...structuredClone(persistedSettings)})
+  state.profile={...loaded.profile,...displaySettingDraft}
+  if(Object.hasOwn(persistedSettings,'goalHistory'))state.goalHistory=structuredClone(persistedSettings.goalHistory)
+  else delete state.goalHistory
+  if(!redraw)return
+  renderSettings();renderToday();renderStats()
+  if($('view-weight').classList.contains('active'))renderWeight()
+}
+const settingDrafts=window.LeanSettingsDrafts.create({
+  goal:()=>currentGoal(),
+  preview:values=>{state.profile={...state.profile,...values}},
+  ready:()=>bootOk&&!restoring,
+  present(values,verified){
+    if(verified)persistedSettings=captureRawSettings(verified)
+    displaySettingDraft=values
+    projectSettingsView()
+  },
+  toast:message=>toast(message)
+})
 function snapshotForSave() {
-  rememberGoals()
-  return { ...state, version: DATA_VERSION }
+  const {profile,goalHistory,...journal}=state
+  return {...journal,...structuredClone(persistedSettings),version:DATA_VERSION}
 }
 
-function save() {
-  rememberGoals() // 不能等到防抖定时器触发，午夜前最后一次更改可能晚于零点落盘。
+let syncDiskReady=false
+let diskWriteVersion=0
+let writing=0
+// Consumption follows a successful write, not a timer; retries and interleaved
+// saves must not lose a click. Nothing in a restore/import enters this queue.
+let removalClicks=[]
+function removed(event,table,id) {
+  if(!event?.isTrusted || event.type!=='click' || id==null)return
+  removalClicks.push({table,id})
+}
+function undoRow(table,row,index) {
+  const rows=state[table]
+  if(rows.some(x=>table==='weights'?x.date===row.date:x===row||row.id!=null&&x.id===row.id))return
+  rows.splice(Math.max(0,index),0,row)
+}
+const removedWeights=new Map()
+function save(commit=false) {
+  diskWriteVersion++
+  syncDiskReady=false
+  window.LeanAccount?.edited()
   setSaveStatus('saving')
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { saveNow(true) }, 150)
+  // For a completed single-button edit post the fsync IPC before paint;
+  // keep normal coalescing for compound or intermediate form edits.
+  const fast=window.LeanAccount?.lowLatency()
+  if(fast&&commit===true){void saveNow(true,window.LeanAccount?.previewEpoch?.());return}
+  saveTimer = setTimeout(() => { saveNow(true) }, fast?0:150)
 }
 
-async function saveNow(silent) {
+async function saveNow(silent,previewEpoch) {
   clearTimeout(saveTimer)
+  saveTimer=null
+  const written=++diskWriteVersion
+  writing=written
+  syncDiskReady=false
   try {
-    await window.lean.saveData(snapshotForSave())
-    setSaveStatus('saved')
-    if (!silent) toast('已保存')
+    const sent=removalClicks.slice()
+    await window.lean.saveData(snapshotForSave(),sent,previewEpoch)
+    if(sent.length)removalClicks=removalClicks.filter(item=>!sent.includes(item))
+    if(writing===written)writing=0
+    if(written===diskWriteVersion){
+      syncDiskReady=true
+      setSaveStatus('saved')
+      window.LeanAccount?.saved()
+    }
     return true
   } catch (err) {
+    if(writing===written)writing=0
     // 磁盘满、文件被占用都走这里：界面要留着，让用户能重试，而不是整页报错
     console.error('[Lean] 保存失败', err)
     setSaveStatus('error')
@@ -283,7 +368,7 @@ function amountLabel(m) {
 
 /** 某一天默认的那条冷知识（只由日期决定，所以回看某天永远是同一条） */
 function defaultTipIndex(key) {
-  return Math.floor(parseDay(key) / 864e5) % TIPS.length
+  return Math.floor(Date.parse(key + 'T00:00:00+08:00') / 864e5) % TIPS.length
 }
 
 /** 每天按日期挑一条；用户手动「换一条」后记进 state.tipByDate，回看这天仍是换过的那条 */
@@ -295,7 +380,7 @@ function renderTip() {
   $('tipText').textContent = TIPS[(idx + TIPS.length) % TIPS.length]
 }
 
-function renderToday() {
+function renderToday(appended) {
   const key = viewDate
   $('dateLabel').textContent = labelOf(key)
 
@@ -364,8 +449,8 @@ function renderToday() {
 
   renderChips()
   renderFavs()
-  renderMealList(list)
-  renderExerciseList(key)
+  renderMealList(list,appended?.date===key?appended.meal:null)
+  if(!appended)renderExerciseList(key)
 }
 
 function renderChips() {
@@ -386,10 +471,9 @@ function renderChips() {
     b.textContent = amountLabel(m) ? `${m.name} ${amountLabel(m)}` : m.name
     b.title = '再记一次到当前日期'
     b.onclick = () => {
-      state.meals.push({ ...m, id: uid(), date: viewDate, meal: defaultMeal() })
+      state.meals.push({ ...m, id: uid(), date: viewDate, ts: Date.now(), meal: defaultMeal() })
       save()
       renderToday()
-      toast(`又记了一次 ${m.name}`)
     }
     box.appendChild(b)
   }
@@ -408,35 +492,59 @@ function foodName(name) {
   return foodNames.has(name) && !state.customFoods.some(f => f.n === name) ? foodNames.get(name) : name
 }
 
+function favoriteBindings() {
+  return Array.isArray(state._leanFavoriteLinksV1)?state._leanFavoriteLinksV1:[]
+}
+function bindFavoriteKeys() {
+  const next=[]
+  for(const key of state.favorites||[]) {
+    const prior=favoriteBindings().find(l=>l?.key===key && l.id!=null)
+    if(prior){next.push({key,id:prior.id});continue}
+    const candidates=state.customFoods.filter(f=>f.n===key && f.id!=null)
+    if(candidates.length===1)next.push({key,id:candidates[0].id})
+  }
+  if(next.length)state._leanFavoriteLinksV1=next
+  else delete state._leanFavoriteLinksV1
+}
 function favItem(name) {
+  const link=favoriteBindings().find(l=>l?.key===name)
+  if(link) {
+    const matches=state.customFoods.filter(f=>f.id===link.id)
+    return matches.length===1?{...matches[0],custom:true}:null
+  }
   name = foodName(name)
   const own = state.customFoods.find(f => f.n === name)
   return own ? { ...own, custom: true } : foods.find(f => f.n === name) || null
 }
 
 function isFav(name) {
-  return (state.favorites || []).some(n => foodName(n) === foodName(name))
+  return (state.favorites || []).some(n => favItem(n)?.n === foodName(name))
 }
 
-function toggleFav(name) {
+function toggleFav(name,event,exactKey) {
   if (!Array.isArray(state.favorites)) state.favorites = []
-  const i = state.favorites.findIndex(n => foodName(n) === foodName(name))
-  if (i >= 0) state.favorites = state.favorites.filter(n => foodName(n) !== foodName(name))
-  else state.favorites.push(name)
+  const matches=n=>exactKey!==undefined?n===exactKey:favItem(n)?.n===foodName(name)
+  const i = state.favorites.findIndex(matches)
+  if (i >= 0) {
+    for(const key of state.favorites.filter(matches))removed(event,'favorites',key)
+    state.favorites = state.favorites.filter(n => !matches(n))
+  } else {
+    if(exactKey!==undefined || state.favorites.includes(name))return toast('同名常吃已关联其他食物，请先核对。')
+    state.favorites.push(name)
+  }
+  bindFavoriteKeys()
   save()
   renderFavs()
   renderFavList()
-  toast(i >= 0 ? `已取消常吃 ${name}` : `已加入常吃 ${name}`)
 }
 
 function addFavQuick(name) {
   const f = favItem(name)
   if (!f) { toast(`${name} 已经不在食物库里了`); return }
   const qty = f.custom || f.per ? 1 : (f.g || 100)
-  addFoodEntry(f, qty, defaultMeal())
+  if (!addFoodEntry(f, qty, defaultMeal())) return
   renderToday()
   renderStats()
-  toast(`已加 ${name}${f.custom ? ' 1份' : f.per ? ` 1${f.u || '份'}` : ` ${qty}g`}`)
 }
 
 function renderFavs() {
@@ -453,7 +561,7 @@ function renderFavs() {
     const f = favItem(n)
     const b = document.createElement('button')
     b.className = 'chip fav'
-    b.textContent = n + (f.custom ? ' · 1份' : f.per ? ` · 1${f.u || '份'}` : ` · ${f.g || 100}g`)
+    b.textContent = f.n + (f.custom ? ' · 1份' : f.per ? ` · 1${f.u || '份'}` : ` · ${f.g || 100}g`)
     b.title = '一键记一笔'
     b.onclick = () => addFavQuick(n)
     box.appendChild(b)
@@ -474,8 +582,8 @@ function renderFavList() {
     const row = document.createElement('div')
     row.className = 'food-row'
     const meta = f.custom ? `${f.k} kcal · 每份` : f.per ? `${f.k} kcal · 每${f.u || '份'}` : `${f.k} kcal · /100g`
-    row.innerHTML = `<span class="fn">${escapeHtml(n)}</span><span class="fm">${meta}</span><button class="del" title="移出常吃">×</button>`
-    row.querySelector('.del').onclick = () => toggleFav(n)
+    row.innerHTML = `<span class="fn">${escapeHtml(f.n)}</span><span class="fm">${meta}</span><button class="del" title="移出常吃">×</button>`
+    row.querySelector('.del').onclick = (event) => toggleFav(f.n,event,n)
     box.appendChild(row)
   }
 }
@@ -649,10 +757,13 @@ function keepPhoto(file) {
   pendingPhotoDeletes.delete(file)
 }
 
-function renderMealList(list) {
+function renderMealList(list,changed) {
   const box = $('mealList')
   $('mealHead').style.display = list.length ? '' : 'none'
-  box.innerHTML = ''
+  const partial=MEAL_ORDER.includes(changed)&&box.dataset.viewDate===viewDate
+  box.dataset.viewDate=viewDate
+  if(!partial)box.innerHTML=''
+  else box.querySelector('.empty')?.remove()
   const sumBox = $('mealSum')
   if (!list.length) {
     box.innerHTML = '<div class="empty">这一天还没有饮食记录。</div>'
@@ -672,11 +783,13 @@ function renderMealList(list) {
       <span class="blank"></span>`
   }
   for (const key of MEAL_ORDER) {
+    if(partial&&changed!==key)continue
     const items = list.filter((m) => m.meal === key)
     if (!items.length) continue
     const sum = totalsOf(items)
     const group = document.createElement('div')
     group.className = 'meal-group'
+    group.dataset.meal=key
 
     const title = document.createElement('div')
     title.className = 'meal-title'
@@ -691,7 +804,7 @@ function renderMealList(list) {
         <span class="num">${fmt(m.kcal)}</span>
         <span class="num c">${round1(m.carbs || 0)}</span>
         <span class="num f">${round1(m.fat || 0)}</span>
-        <span class="num p">${round1(m.protein)}</span>
+        <span class="num p">${Number.isFinite(m.protein) ? round1(m.protein) : '—'}</span>
         <button class="del" title="删除整条">×</button>`
       const shotEl = row.querySelector('.shot')
       if (m.photo) {
@@ -710,18 +823,20 @@ function renderMealList(list) {
       if (x2El) x2El.onclick = (ev) => { ev.stopPropagation(); stepServings(m, 0, 2) }
       const d2El = row.querySelector('.div-two')
       if (d2El) d2El.onclick = (ev) => { ev.stopPropagation(); stepServings(m, 0, 0.5) }
-      row.querySelector('.del').onclick = () => {
-        const backup = state.meals.slice()
-        state.meals = state.meals.filter((x) => x.id !== m.id)
+      row.querySelector('.del').onclick = (event) => {
+        removed(event,'meals',m.id)
+        const index = state.meals.indexOf(m)
+        state.meals = state.meals.filter((x) => x !== m)
         dropPhoto(m.photo)
         save()
         renderToday()
         renderStats()
-        toast(`已删除「${m.name}」`, {
+        toast($('syncControls').hidden ? `已删除「${m.name}」` : `已在本机删除「${m.name}」`, {
           action: {
-            run: () => {
+            run: (event) => {
               keepPhoto(m.photo)
-              state.meals = backup
+              if(event?.isTrusted&&event.type==='click')removalClicks.push({table:'meals',id:m.id,undo:true})
+              undoRow('meals',m,index)
               save()
               renderToday()
               renderStats()
@@ -731,7 +846,14 @@ function renderMealList(list) {
       }
       group.appendChild(row)
     }
-    box.appendChild(group)
+    if(partial){
+      const old=box.querySelector('[data-meal="'+key+'"]')
+      if(old)old.replaceWith(group)
+      else{
+        const next=[...box.children].find(el=>MEAL_ORDER.indexOf(el.dataset.meal)>MEAL_ORDER.indexOf(key))
+        box.insertBefore(group,next||null)
+      }
+    }else box.appendChild(group)
   }
 }
 
@@ -758,18 +880,20 @@ function renderExerciseList(date) {
       exShot.onclick = () => openLightbox(e.photo)
       attachShotIcon(exShot, e.photo)
     } else exShot.remove()
-    row.querySelector('.del').onclick = () => {
-      const backup = state.exercises.slice()
-      state.exercises = state.exercises.filter((x) => x.id !== e.id)
+    row.querySelector('.del').onclick = (event) => {
+      removed(event,'exercises',e.id)
+      const index = state.exercises.indexOf(e)
+      state.exercises = state.exercises.filter((x) => x !== e)
       dropPhoto(e.photo)
       save()
       renderToday()
       renderStats()
       toast(`已删除「${e.name}」`, {
         action: {
-          run: () => {
+          run: (event) => {
+            if(event?.isTrusted&&event.type==='click')removalClicks.push({table:'exercises',id:e.id,undo:true})
             keepPhoto(e.photo)
-            state.exercises = backup
+            undoRow('exercises',e,index)
             save()
             renderToday()
             renderStats()
@@ -827,12 +951,14 @@ function fmtPostTime(ts) {
 
 /** 最近记录用的短日期：今天 / 昨天 / 10月27日 */
 function fmtDate(ts) {
-  const d = new Date(ts)
-  const t = new Date()
-  if (d.toDateString() === t.toDateString()) return '今天'
-  const y = new Date(t.getTime() - 86400000)
-  if (d.toDateString() === y.toDateString()) return '昨天'
-  return `${d.getMonth() + 1}月${d.getDate()}日`
+  if (!Number.isFinite(ts) || ts <= 0) return '时间未知'
+  const offset = 8 * 3600000
+  const d = new Date(ts + offset)
+  if (!Number.isFinite(d.getTime())) return '时间未知'
+  const days = Math.floor((Date.now() + offset) / 86400000) - Math.floor((ts + offset) / 86400000)
+  if (days === 0) return '今天'
+  if (days === 1) return '昨天'
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`
 }
 
 function latestKg() {
@@ -858,8 +984,9 @@ function renderFeed() {
       ${p.img ? '<img class="feed-img" alt="">' : ''}`
     const pic = el.querySelector('.feed-img')
     if (pic) showFeedImage(pic, p.img)
-    el.querySelector('.del').onclick = () => {
-      state.feed = state.feed.filter((x) => x.id !== p.id)
+    el.querySelector('.del').onclick = (event) => {
+      removed(event,'feed',p.id)
+      state.feed = state.feed.filter((x) => x !== p)
       dropPhoto(p.img)
       save()
       renderFeed()
@@ -877,7 +1004,7 @@ function openPost() {
   const kg = latestKg()
   $('postMeta').textContent = kg != null ? `会带上当前体重 ${fmtKg(kg)} kg` : '还没有体重记录'
   $('postModal').classList.add('on')
-  setTimeout(() => $('postText').focus(), 30)
+  focusWhenOpen('postText',30)
 }
 
 function compressImage(file) {
@@ -982,9 +1109,11 @@ function renderWeightHistory() {
         delta === null ? '' : delta > 0 ? `+${fmtKg(delta)}` : fmtKg(delta)}</span>
       <button class="del" title="删除这条">×</button>`
     const delBtn = row.querySelector('.del')
-    if (delBtn) delBtn.onclick = () => {
-      const backup = state.weights.slice()
-      state.weights = state.weights.filter((x) => x.date !== w.date)
+    if (delBtn) delBtn.onclick = (event) => {
+      removed(event,'weights',w.date)
+      removedWeights.set(w.date,w.id)
+      const index = state.weights.indexOf(w)
+      state.weights = state.weights.filter((x) => x !== w)
       save()
       renderWeight()
       renderStats()
@@ -992,8 +1121,9 @@ function renderWeightHistory() {
       renderSettings()
       toast(`已删除 ${labelOf(w.date)} 的体重`, {
         action: {
-          run: () => {
-            state.weights = backup
+          run: (event) => {
+            if(event?.isTrusted&&event.type==='click')removalClicks.push({table:'weights',id:w.date,undo:true})
+            undoRow('weights',w,index)
             save()
             renderWeight()
             renderStats()
@@ -1466,7 +1596,7 @@ function renderCustomFoods() {
     row.className = 'food-row editable'
     row.title = '点击编辑'
     row.innerHTML = `<span class="fn">${f.photo ? '<img class="shot">' : ''}${escapeHtml(f.n)}</span>
-      <span class="fm">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p}</span>
+      <span class="fm">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p ?? 0}</span>
       <button class="del" title="删除">×</button>`
     if (f.photo) {
       const im = row.querySelector('img.shot')
@@ -1475,11 +1605,11 @@ function renderCustomFoods() {
     }
     row.querySelector('.del').onclick = (e) => {
       e.stopPropagation()
+      removed(e,'customFoods',f.id)
       dropPhoto(f.photo)
-      state.customFoods = state.customFoods.filter((x) => x.id !== f.id)
+      state.customFoods = state.customFoods.filter((x) => x !== f)
       save()
       renderCustomFoods()
-      toast(`已删除 ${f.n}`)
     }
     row.onclick = () => openCustomFood(f)
     box.appendChild(row)
@@ -1508,7 +1638,7 @@ function openCustomFood(item) {
   if (item && item.photo) { draftPhotos = [item.photo]; renderThumbs() }
   updateCfHint()
   $('cfModal').classList.add('on')
-  setTimeout(() => $('cfName').focus(), 60)
+  focusWhenOpen('cfName',60)
 }
 
 // 三大营养素留空时按热量反推：蛋白质吃够目标的比例、碳水目标占比、剩下给脂肪
@@ -1522,6 +1652,17 @@ function fillMacros(kcal) {
   const f = kcal / total
   const r1 = (x) => Math.round(x * 10) / 10
   return { c: r1(idealCarb * f), f: r1(idealFat * f), p: r1(idealProtein * f) }
+}
+
+function numericField(id, blank = NaN) {
+  const field = $(id)
+  if (field.validity?.badInput) return NaN
+  const value = field.value.trim()
+  return value === '' ? blank : Number(value)
+}
+
+function validAmount(value) {
+  return Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER
 }
 
 function cfRaw(id) {
@@ -1545,6 +1686,9 @@ function cfMacros() {
   if (c === null && orig) c = cfOrigin('cfC', orig.c)
   if (f === null && orig) f = cfOrigin('cfF', orig.f)
   if (p === null && orig) p = cfOrigin('cfP', orig.p)
+  // A name, photo or gram edit must not normalize an existing recipe.
+  if (orig && kRaw === orig.k && c === (orig.c ?? 0) && f === (orig.f ?? 0) && p === (orig.p ?? 0))
+    return { kcal: kRaw, c, f, p, auto: false, unchanged: true }
   const sum = 4 * (c || 0) + 9 * (f || 0) + 4 * (p || 0)
   const auto = c === null && f === null && p === null
   if (auto) {
@@ -1573,27 +1717,27 @@ function updateCfHint() {
 }
 
 function saveCustomFood() {
+  if (editingCustomFood && !state.customFoods.includes(editingCustomFood)) return toast('原模板已变化，请重新打开')
   const n = $('cfName').value.trim()
   const k = Number($('cfK').value)
   if (!n) return toast('先填名称')
   if (!Number.isFinite(k) || k < 0 || $('cfK').value === '') return toast('热量要填数字')
+  if (!validAmount(k) || !['cfC', 'cfF', 'cfP'].every(id => validAmount(numericField(id, 0))))
+    return toast('热量和营养素请填写非负数字')
   const m = cfMacros()
+  if (![m.c, m.f, m.p].every(validAmount)) return toast('请检查营养素数值')
   const prev = editingCustomFood || null
-  const data = {
-    id: prev ? prev.id : uid(),
-    n,
-    k: m.kcal,
-    c: m.c,
-    f: m.f,
-    p: m.p,
-    // 自建食物按「份」记：默认一份 = 录入时的克重，改克重也不影响已记过的餐
-    g: Math.max(1, Math.round(Number($('cfGrams').value) || 0)) || (prev && prev.g ? prev.g : 100),
-    uses: prev ? prev.uses || 0 : 0,
-    // 带张图存着，以后能对着看这个食物长什么样
-    photo: draftPhotos[0] || ''
-  }
+  const grams = numericField('cfGrams', prev?.g || 100)
+  if (!validAmount(grams) || grams <= 0) return toast('每份克重应大于 0')
+  if(prev && state.customFoods.some(x=>x!==prev && x.n===n))return toast('已有同名自建食物，请换个名称。')
+  if(favoriteBindings().some(x=>x.key===n && x.id!==prev?.id))return toast('这个名称已关联其他常吃食物，请换个名称。')
+  bindFavoriteKeys()
+  const data = prev ? { ...prev, n } : { id: uid(), n, uses: 0 }
+  if (!m.unchanged) Object.assign(data, { k: m.kcal, c: m.c, f: m.f, p: m.p })
+  if (!prev || ($('cfGrams').value.trim() && grams !== prev.g)) data.g = Math.max(1, Math.round(grams))
+  if (!prev || draftPhotos[0] || prev.photo) data.photo = draftPhotos[0] || ''
   if (editingCustomFood) {
-    const i = state.customFoods.findIndex((x) => x.id === editingCustomFood.id)
+    const i = state.customFoods.indexOf(editingCustomFood)
     if (i >= 0) state.customFoods[i] = data
   } else {
     const dup = state.customFoods.find((x) => x.n === n)
@@ -1605,20 +1749,21 @@ function saveCustomFood() {
   resetPhotos('cf')
   $('cfModal').classList.remove('on')
   renderCustomFoods()
-  toast(editingCustomFood ? '已更新' : `已添加 ${n}`)
+  renderFavList();renderFavs()
   editingCustomFood = null
 }
 
-function deleteCustomFood() {
+function deleteCustomFood(event) {
+  if (editingCustomFood && !state.customFoods.includes(editingCustomFood)) return toast('原模板已变化，请重新打开')
   if (!editingCustomFood) return
+  removed(event,'customFoods',editingCustomFood.id)
   const n = editingCustomFood.n
-  state.customFoods = state.customFoods.filter((x) => x.id !== editingCustomFood.id)
+  state.customFoods = state.customFoods.filter((x) => x !== editingCustomFood)
   dropPhoto(editingCustomFood.photo)
   save()
   $('cfModal').classList.remove('on')
   renderCustomFoods()
   editingCustomFood = null
-  toast(`已删除 ${n}`)
 }
 
 function renderCustomExercises() {
@@ -1638,10 +1783,10 @@ function renderCustomExercises() {
       <button class="del" title="删除">×</button>`
     row.querySelector('.del').onclick = (ev) => {
       ev.stopPropagation()
-      state.customExercises = state.customExercises.filter((x) => x.id !== e.id)
+      removed(ev,'customExercises',e.id)
+      state.customExercises = state.customExercises.filter((x) => x !== e)
       save()
       renderCustomExercises()
-      toast(`已删除 ${e.n}`)
     }
     row.onclick = () => openCustomEx(e)
     box.appendChild(row)
@@ -1666,33 +1811,40 @@ function openCustomEx(item) {
   setCeMode(unitMode ? 'unit' : 'time')
   $('ceDelete').style.display = item ? '' : 'none'
   $('ceModal').classList.add('on')
-  setTimeout(() => $('ceName').focus(), 60)
+  focusWhenOpen('ceName',60)
 }
 
 function saveCustomExDef() {
+  if (editingCustomEx && !state.customExercises.includes(editingCustomEx)) return toast('原模板已变化，请重新打开')
   const n = $('ceName').value.trim()
   if (!n) return toast('先填运动名称')
   const unitMode = $('ceMode').querySelector('button.on').dataset.mode === 'unit'
   const prev = editingCustomEx || null
-  const keepId = (extra) => ({ id: prev ? prev.id : uid(), n, ...extra })
+  const keepId = (extra) => {
+    const data = prev ? { ...prev, n } : { id: uid(), n }
+    if (unitMode) delete data.kcalPerHour
+    else { delete data.per; delete data.kcalPer; delete data.unit }
+    return Object.assign(data, extra)
+  }
   let data
   if (unitMode) {
-    const per = Math.max(1, Number($('cePer').value) || 10)
+    const per = numericField('cePer')
+    if (!validAmount(per) || per <= 0) return toast('每份数量应大于 0')
     const kcalPerRaw = $('ceKcalPer').value.trim()
     const unit = ($('ceUnit').value || '').trim() || '次'
     // 编辑时把「消耗」清空 = 不改原来那次换算，保留旧值而不是报错
     const kcalPer = kcalPerRaw === '' && prev && isUnitEx(prev) ? prev.kcalPer : Number(kcalPerRaw)
-    if (!Number.isFinite(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
+    if ($('ceKcalPer').validity?.badInput || !validAmount(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
     data = keepId({ per, kcalPer, unit })
   } else {
     const perHourRaw = $('ceKcalH').value.trim()
     const keptHour = prev && !isUnitEx(prev) ? prev.kcalPerHour : NaN
     const perHour = perHourRaw === '' ? keptHour : Number(perHourRaw)
-    if (!Number.isFinite(perHour) || perHour <= 0) return toast('填一下每小时消耗')
-    data = keepId({ kcalPerHour: Math.round(perHour) })
+    if ($('ceKcalH').validity?.badInput || !validAmount(perHour) || Math.round(perHour) <= 0) return toast('请填写每小时消耗，四舍五入后应大于 0')
+    data = keepId({ kcalPerHour: perHour === keptHour ? keptHour : Math.round(perHour) })
   }
   if (editingCustomEx) {
-    const i = state.customExercises.findIndex((x) => x.id === editingCustomEx.id)
+    const i = state.customExercises.indexOf(editingCustomEx)
     if (i >= 0) state.customExercises[i] = data
   } else {
     const dup = state.customExercises.find((x) => x.n === n)
@@ -1702,19 +1854,19 @@ function saveCustomExDef() {
   save()
   $('ceModal').classList.remove('on')
   renderCustomExercises()
-  toast(editingCustomEx ? '已更新' : `已添加 ${n}`)
   editingCustomEx = null
 }
 
-function deleteCustomEx() {
+function deleteCustomEx(event) {
+  if (editingCustomEx && !state.customExercises.includes(editingCustomEx)) return toast('原模板已变化，请重新打开')
   if (!editingCustomEx) return
+  removed(event,'customExercises',editingCustomEx.id)
   const n = editingCustomEx.n
-  state.customExercises = state.customExercises.filter((x) => x.id !== editingCustomEx.id)
+  state.customExercises = state.customExercises.filter((x) => x !== editingCustomEx)
   save()
   $('ceModal').classList.remove('on')
   renderCustomExercises()
   editingCustomEx = null
-  toast(`已删除 ${n}`)
 }
 
 /* ---------------- food modal ---------------- */
@@ -1749,12 +1901,12 @@ function initMealPick() {
 }
 
 /* ---------------- 输入草稿：误关弹窗后原样恢复 ---------------- */
-const DRAFT_KEY = 'lean.foodDraft.v1'
+let DRAFT_KEY = 'lean.foodDraft.v1'
 const DRAFT_FIELDS = ['mName', 'mKcal', 'mCarbs', 'mFat', 'mProtein']
 
 /** 把搜索词和手填表单当前内容存成草稿（只存内存，不写数据文件） */
 function saveDraft() {
-  if (editingId) return // 编辑已有记录时不存草稿，避免下次新建时串味
+  if (editingMeal != null) return // 编辑已有记录时不存草稿，避免下次新建时串味
   const d = {
     q: $('foodSearch').value || '',
     tab: (document.querySelector('#modal .tabs button.on') || {}).dataset ? document.querySelector('#modal .tabs button.on').dataset.tab : 'search',
@@ -1803,7 +1955,7 @@ function restoreDraft() {
 
 function openModal() {
   selectedFood = null
-  editingId = null
+  editingMeal = null
   $('saveManual').textContent = '记下来'
   $('modal').classList.add('on')
   $('paneSearch').style.display = ''
@@ -1823,12 +1975,12 @@ function openModal() {
   // 恢复上次没提交的输入
   restoreDraft()
   renderResults($('foodSearch').value || '')
-  setTimeout(() => $('foodSearch').focus(), 50)
+  focusWhenOpen('foodSearch',50)
 }
 
 function openEdit(m) {
   openModal()
-  editingId = m.id
+  editingMeal = m
   document.querySelectorAll('#modal .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'manual'))
   $('paneSearch').style.display = 'none'
   $('paneManual').style.display = ''
@@ -1845,8 +1997,9 @@ function openEdit(m) {
   $('mCarbs').dataset.origin = String(m.carbs || 0)
   $('mFat').dataset.origin = String(m.fat || 0)
   $('mProtein').dataset.origin = String(m.protein || 0)
+  for (const id of ['mKcal','mCarbs','mFat','mProtein']) $(id).dataset.shown = $(id).value
   $('saveManual').textContent = '保存修改'
-  setTimeout(() => $('mKcal').focus(), 80)
+  focusWhenOpen('mKcal',80)
 }
 
 /**
@@ -1883,9 +2036,11 @@ function closeModal() {
   // 下次打开就是从零开始，而不是半截搜索词还挂在那。
   // 只有「填了一半没选东西就关掉」才恢复草稿。
   const inDetail = selectedFood && $('paneDetail').style.display !== 'none'
-  if (editingId || inDetail) clearDraft()
-  else saveDraft()
-  editingId = null
+  if (editingMeal == null) {
+    if (inDetail) clearDraft()
+    else saveDraft()
+  }
+  editingMeal = null
   selectedFood = null
   $('modal').classList.remove('on')
 }
@@ -1894,7 +2049,8 @@ function closeModal() {
 function recentFoodMap() {
   const map = new Map()
   for (const m of state.meals) {
-    const t = m.ts || 0
+    // Old hand-entered meals have a ledger date but no creation time.
+    const t = Number.isFinite(m.ts) && m.ts > 0 ? m.ts : Date.parse(m.date + 'T00:00:00+08:00') || 0
     const key = foodName(m.name)
     const old = map.get(key)
     if (old === undefined || t > old) map.set(key, t)
@@ -2003,7 +2159,7 @@ function renderResults(q, limit = 50) {
         : (f.u && f.u !== 'g' && f.g ? `· 1${f.u}≈${f.g}g` : '/ 100g')
     const tags = `${f.level ? `<span class="badge eatenb">${escapeHtml(f.level)}</span>` : ""}${f.custom ? '<span class="badge mineb">我的</span>' : ''}${isFav(f.n) ? '<span class="badge favb">常吃</span>' : ''}${!f.custom && hit(f) ? '<span class="badge eatenb">吃过</span>' : ''}`
     row.innerHTML = `<span>${escapeHtml(f.n)}${tags}</span>
-      <span class="r-k">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p} ${per}</span>`
+      <span class="r-k">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p ?? 0} ${per}</span>`
     row.onclick = () => selectFood(f)
     box.appendChild(row)
   }
@@ -2032,19 +2188,19 @@ function selectFood(f) {
 
   if (f.custom) {
     const gramNote = f.g > 0 ? `（1 份 ≈ ${f.g} g）` : ''
-    $('dPer').textContent = `我的食物 · 每份${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').textContent = `我的食物 · 每份${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
     $('dUnit').textContent = '份'
     $('dGrams').step = '0.01'
     $('dGrams').value = 1
   } else if (f.per) {
     const gramNote = f.g > 0 ? `（约 ${f.g} g）` : ''
-    $('dPer').innerHTML = `每 1${f.u || '份'}${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').innerHTML = `每 1${f.u || '份'}${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
       + (f.src ? `<i class="srcline">${escapeHtml(f.src)}</i>` : '')
     $('dUnit').textContent = f.u || '份'
     $('dGrams').step = '0.01'
     $('dGrams').value = 1
   } else {
-    $('dPer').innerHTML = `每 100g：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').innerHTML = `每 100g：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
       + (f.src ? `<i class="srcline">${escapeHtml(f.src)}</i>` : '')
     $('dUnit').textContent = 'g'
     $('dGrams').step = '1'
@@ -2082,7 +2238,7 @@ function updateDetailCalc() {
   $('dKcal').textContent = fmt(selectedFood.k * ratio)
   $('dCarbs').textContent = `${round1((selectedFood.c || 0) * ratio)} g`
   $('dFat').textContent = `${round1((selectedFood.f || 0) * ratio)} g`
-  $('dProtein').textContent = `${round1(selectedFood.p * ratio)} g`
+  $('dProtein').textContent = `${round1((selectedFood.p ?? 0) * ratio)} g`
 }
 
 function foodRatio(f, qty) {
@@ -2104,6 +2260,13 @@ function addFoodEntry(f, qty, meal) {
   const perUnit = f.custom || f.per
   const newServings = perUnit ? qty : 0
   const newGrams = gramsOf(f, qty)
+  const nutrients = {
+    kcal: f.k * ratio, carbs: (f.c ?? 0) * ratio, fat: (f.f ?? 0) * ratio, protein: (f.p ?? 0) * ratio
+  }
+  if (qty <= 0 || ![qty, newGrams, ...Object.values(nutrients)].every(validAmount)) {
+    toast('请检查食物的份量和营养素，未记入账本')
+    return false
+  }
 
   // 同一天、同一餐、同名、同计量方式 → 合并成一条，份数/克数累加。
   // 不同计量方式（一份 vs 100g）不合并，避免 ×2份 和 200g 混在一起算错。
@@ -2112,18 +2275,22 @@ function addFoodEntry(f, qty, meal) {
       m.date === viewDate &&
       m.meal === entryMeal &&
       m.name === f.n &&
-      (m.servings > 0) === (newServings > 0)
+      (newServings > 0 ? m.servings > 0 : !(m.servings > 0) && m.grams > 0)
   )
   if (same) {
-    if (same.servings > 0) same.servings = round2(same.servings + newServings)
-    if (same.grams > 0 && newGrams > 0) same.grams = same.grams + newGrams
-    same.kcal += f.k * ratio
-    same.carbs = (same.carbs || 0) + (f.c || 0) * ratio
-    same.fat = (same.fat || 0) + (f.f || 0) * ratio
-    same.protein = same.protein + f.p * ratio
-    same.ts = Date.now()
+    const totals = {}
+    for (const [key, value] of Object.entries(nutrients)) {
+      totals[key] = (same[key] ?? 0) + value
+    }
+    if (same.servings > 0) totals.servings = round2(same.servings + newServings)
+    if (same.grams > 0 && newGrams > 0) totals.grams = same.grams + newGrams
+    if (!Object.values(totals).every(validAmount)) {
+      toast('合并后的份量或营养素无效，请核对原记录')
+      return false
+    }
+    Object.assign(same, totals, { ts: Date.now() })
     save()
-    return
+    return true
   }
 
   state.meals.push({
@@ -2135,12 +2302,10 @@ function addFoodEntry(f, qty, meal) {
     grams: newGrams,
     servings: newServings,
     unit: f.custom ? '份' : f.per ? f.u || '份' : '',
-    kcal: f.k * ratio,
-    carbs: (f.c || 0) * ratio,
-    fat: (f.f || 0) * ratio,
-    protein: f.p * ratio
+    ...nutrients
   })
   save()
+  return true
 }
 
 /**
@@ -2156,11 +2321,7 @@ function openPrompt(opts) {
   $('promptInput').value = opts.value == null ? '' : String(opts.value)
   $('promptInput').step = opts.step || '0.1'
   $('promptModal').classList.add('on')
-  setTimeout(() => {
-    const el = $('promptInput')
-    el.focus()
-    el.select()
-  }, 40)
+  focusWhenOpen('promptInput',40,true)
 }
 
 function closePrompt() {
@@ -2194,17 +2355,16 @@ function stepServings(m, delta, mult) {
     ? Math.round(base * mult * 100) / 100
     : round2(base + delta)
   if (next <= 0) return
-  const before = {
-    servings: m.servings, grams: m.grams, kcal: m.kcal,
-    carbs: m.carbs, fat: m.fat, protein: m.protein
-  }
+  const scaledKeys=['servings','grams','kcal','carbs','fat','protein']
+  const before=Object.fromEntries(scaledKeys.filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]]))
   const k = next / base
   m.servings = next
   if (m.grams > 0) m.grams = Math.max(1, Math.round(m.grams * k))
-  m.kcal = m.kcal * k
-  m.carbs = (m.carbs || 0) * k
-  m.fat = (m.fat || 0) * k
-  m.protein = m.protein * k
+  if (Number.isFinite(m.kcal)) m.kcal *= k
+  if (Number.isFinite(m.carbs)) m.carbs *= k
+  if (Number.isFinite(m.fat)) m.fat *= k
+  if (Number.isFinite(m.protein)) m.protein *= k
+  const after = scaledKeys.map(key => m[key])
   save()
   renderToday()
   renderStats()
@@ -2219,7 +2379,11 @@ function stepServings(m, delta, mult) {
     {
       action: {
         run: () => {
-          Object.assign(m, before)
+          // A sync refresh may have replaced the row object during the toast.
+          const current = state.meals.includes(m) ? m : m.id && state.meals.find(row => row.id === m.id)
+          if (!current || scaledKeys.some((key,i) => current[key] !== after[i])) return
+          for (const key of scaledKeys) if (!Object.prototype.hasOwnProperty.call(before,key)) delete current[key]
+          Object.assign(current, before)
           save()
           renderToday()
           renderStats()
@@ -2249,14 +2413,13 @@ function editServings(m) {
       const k = next / m.servings
       m.servings = next
       if (m.grams > 0) m.grams = Math.max(1, Math.round(m.grams * k))
-      m.kcal = m.kcal * k
-      m.carbs = (m.carbs || 0) * k
-      m.fat = (m.fat || 0) * k
-      m.protein = m.protein * k
+      if (Number.isFinite(m.kcal)) m.kcal *= k
+      if (Number.isFinite(m.carbs)) m.carbs *= k
+      if (Number.isFinite(m.fat)) m.fat *= k
+      if (Number.isFinite(m.protein)) m.protein *= k
       save()
       renderToday()
       renderStats()
-      toast(`「${m.name}」已改成 ×${m.servings}份`)
       return true
     }
   })
@@ -2271,14 +2434,13 @@ function confirmAdd() {
     $('dGrams').focus()
     return
   }
-  addFoodEntry(food, q)
+  if (!addFoodEntry(food, q)) return
   // 已经记下来了，搜索词就不该再留着；只有「没选就关掉」才恢复
   $('foodSearch').value = ''
   clearDraft()
   closeModal()
   renderToday()
   renderStats()
-  toast(`已记录 ${food.n}`)
 }
 
 function rememberFood(name, kcal, carbs, fat, protein) {
@@ -2317,7 +2479,7 @@ function openExModal() {
   resetPhotos('e')
   setExMode('time')
   renderExResults('')
-  setTimeout(() => $('exSearch').focus(), 50)
+  focusWhenOpen('exSearch',50)
 }
 
 function setExMode(mode) {
@@ -2416,13 +2578,22 @@ function selectEx(item) {
 function updateExCalc(resetKcal) {
   if (!selectedEx) return
   const unitMode = isUnitEx(selectedEx)
-  const amount = Math.max(1, Number($('eDur').value) || (unitMode ? selectedEx.per : 60))
+  const amount = numericField('eDur')
+  if (!validAmount(amount) || amount <= 0) {
+    if (resetKcal) $('eKcal').value = ''
+    $('eCredit').textContent = $('ePerHour').textContent = '—'
+    return
+  }
   if (resetKcal) {
     $('eKcal').value = unitMode
       ? Math.round((selectedEx.kcalPer / selectedEx.per) * amount)
       : Math.round((kcalPerHour(selectedEx) * amount) / 60)
   }
-  const kcal = Math.max(0, Number($('eKcal').value) || 0)
+  const kcal = numericField('eKcal')
+  if (!validAmount(kcal)) {
+    $('eCredit').textContent = $('ePerHour').textContent = '—'
+    return
+  }
   $('eCredit').textContent = creditText(viewDate, kcal, true)
   $('ePerHour').textContent = unitMode
     ? `${round1(kcal / amount)} kcal`
@@ -2432,8 +2603,10 @@ function updateExCalc(resetKcal) {
 function confirmEx() {
   if (!selectedEx) return
   const unitMode = isUnitEx(selectedEx)
-  const amount = Math.max(1, Number($('eDur').value) || (unitMode ? selectedEx.per : 60))
-  const kcal = Math.max(0, Number($('eKcal').value) || 0)
+  const amount = numericField('eDur')
+  if (!validAmount(amount) || amount <= 0) return toast(unitMode ? '完成数量应大于 0' : '运动时长应大于 0')
+  const kcal = numericField('eKcal')
+  if (!validAmount(kcal)) return toast('消耗请填写非负数字')
   const rec = { id: uid(), date: viewDate, name: selectedEx.n, kcal, photo: draftPhotos[0] || '' }
   if (unitMode) {
     rec.qty = amount
@@ -2447,7 +2620,6 @@ function confirmEx() {
   closeExModal()
   renderToday()
   renderStats()
-  toast(`已记录 ${selectedEx.n}`)
 }
 
 function rememberExercise(name, kcalPerHour) {
@@ -2465,35 +2637,49 @@ function rememberExercise(name, kcalPerHour) {
 function rememberUnitExercise(name, per, kcalPer, unit) {
   const clean = name.trim()
   if (!clean) return
-  const item = { id: uid(), n: clean, per, kcalPer, unit }
   const existing = state.customExercises.find((e) => e.n === clean)
-  if (existing) Object.assign(existing, item)
-  else state.customExercises.push(item)
+  if (existing) {
+    Object.assign(existing, { n: clean, per, kcalPer, unit })
+    delete existing.kcalPerHour
+  } else state.customExercises.push({ id: uid(), n: clean, per, kcalPer, unit })
 }
 
 /* ---------------- bindings ---------------- */
 
 function activateView(name) {
+  const accountShortcut = name === 'sync'
+  if (accountShortcut) name = 'settings'
   document.querySelector('main').scrollTop = 0
   if (name !== 'weight' && !$('goalForm').hidden) editWeightGoal(false)
   closeModal()
   closeExModal()
-  document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name))
+  $('datePop').classList.remove('on')
+  $('datePop').hidden = true
+  $('journalToolbar').hidden = name !== 'today'
+  document.querySelectorAll('.nav button[data-view]').forEach((b) => {
+    const active = b.dataset.view === name
+    b.classList.toggle('active', active)
+    if (active) b.setAttribute('aria-current', 'page')
+    else b.removeAttribute('aria-current')
+  })
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`))
+  if (name === 'today') renderToday()
+  if (name === 'feed') renderFeed()
   if (name === 'stats') renderStats()
   if (name === 'weight') renderWeight()
-  if (name === 'settings') renderSettings()
+  if (name === 'settings') {
+    renderSettings()
+    window.LeanSettingsView.open(accountShortcut ? '5' : null, {focus:accountShortcut})
+  } else window.LeanAccount?.routeChanged(false)
 }
 
 function bind() {
-  const groupButtons = document.querySelectorAll('.settings-nav button')
-  const groups = document.querySelectorAll('.settings-group')
-  groupButtons.forEach(button => {
-    button.onclick = () => {
-      groupButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)))
-      groups.forEach((group, i) => { group.hidden = i !== Number(button.dataset.group) })
-    }
-  })
+  window.LeanSettingsView.bind((isConflict) => window.LeanAccount?.routeChanged(isConflict))
+  $('syncAttention').onclick = () => {
+    if ($('syncAttention').hidden || $('syncControls').hidden) return
+    activateView('settings')
+    window.LeanSettingsView.open('4', {focus: true})
+  }
   document.querySelectorAll('.nav button').forEach((btn) => {
     btn.onclick = () => activateView(btn.dataset.view)
   })
@@ -2670,7 +2856,7 @@ function bind() {
       $('paneSearch').style.display = tab === 'search' ? '' : 'none'
       $('paneManual').style.display = tab === 'manual' ? '' : 'none'
       $('paneDetail').style.display = 'none'
-      if (tab === 'manual') setTimeout(() => $('mName').focus(), 50)
+      if (tab === 'manual') focusWhenOpen('mName',50)
     }
   })
 
@@ -2695,15 +2881,14 @@ function bind() {
   $('goalForm').onsubmit = (event) => {
     event.preventDefault()
     const target = $('planTarget').valueAsNumber
-    state.profile.targetWeight = Number.isFinite(target) ? round2(target) : null
-    state.profile.deficit = $('planDeficit').valueAsNumber
+    const deficit = $('planDeficit').valueAsNumber
+    if(!event.isTrusted||!Number.isFinite(deficit))return
     editWeightGoal(false)
-    renderWeightGoal()
-    afterProfileChange()
+    void settingDrafts.edit({targetWeight:Number.isFinite(target)?round2(target):null,deficit:Math.round(deficit)},event)
   }
-  $('favToggle').onclick = () => {
+  $('favToggle').onclick = (event) => {
     if (!selectedFood) return
-    toggleFav(selectedFood.n)
+    toggleFav(selectedFood.n,event)
     $('favToggle').textContent = isFav(selectedFood.n) ? '★' : '☆'
     $('favToggle').title = isFav(selectedFood.n) ? '取消常吃' : '加入常吃'
     renderResults($('foodSearch').value || '')
@@ -2716,19 +2901,21 @@ function bind() {
     $('foodSearch').value = ''
     clearDraft()
     renderResults('')
-    setTimeout(() => $('foodSearch').focus(), 30)
+    focusWhenOpen('foodSearch',30)
   }
 
   $('saveManual').onclick = () => {
     const name = $('mName').value.trim()
-    const kcal = Number($('mKcal').value)
-    if (!name || !Number.isFinite(kcal) || kcal <= 0) return toast('名称和热量都要填')
+    const field = $('mKcal')
+    const kcal = editingMeal && field.value === field.dataset.shown ? Number(field.dataset.origin) : Number(field.value)
+    if (!name || $('mKcal').value.trim() === '' || !validAmount(kcal)) return toast('名称和热量都要填')
     // 修改已有记录时，留空的营养素输入框保留原值，不写成 0
-    const edited = editingId ? state.meals.find((x) => x.id === editingId) : null
-    const pick = (id, fallback) => {
-      const raw = $(id).value.trim()
-      return raw === '' ? fallback : (Number(raw) || 0)
-    }
+    const edited = state.meals.includes(editingMeal) ? editingMeal : null
+    if (editingMeal != null && !edited) return toast('原记录已变化，请重新打开')
+    // The editor displays rounded numbers. A rename or photo change must
+    // not round the stored energy, nutrient values or rescale the quantity.
+    const pick = (id, fallback) => edited && $(id).value === $(id).dataset.shown
+      ? fallback ?? 0 : numericField(id, fallback ?? 0)
     const origin = (id, fallback) => {
       const v = Number($(id).dataset.origin)
       return Number.isFinite(v) ? v : fallback
@@ -2736,21 +2923,26 @@ function bind() {
     const carbs = pick('mCarbs', edited ? origin('mCarbs', edited.carbs) : 0)
     const fat = pick('mFat', edited ? origin('mFat', edited.fat) : 0)
     const protein = pick('mProtein', edited ? origin('mProtein', edited.protein) : 0)
+    if (![carbs, fat, protein].every(validAmount)) return toast('碳水、脂肪和蛋白质请填写非负数字')
     const meal = mealValue($('mMeal'))
 
     if (edited) {
       const prevKcal = origin('mKcal', edited.kcal)
-      if (edited.servings > 0 && prevKcal > 0) {
-        edited.servings = Math.max(0.01, round2(edited.servings * kcal / prevKcal))
+      const scaled = {}
+      if (edited.servings > 0 && prevKcal > 0 && kcal > 0 && kcal !== prevKcal)
+        scaled.servings = Math.max(0.01, round2(edited.servings * kcal / prevKcal))
+      if (edited.grams > 0 && prevKcal > 0 && kcal > 0 && kcal !== prevKcal)
+        scaled.grams = Math.max(1, Math.round((edited.grams * kcal) / prevKcal))
+      if (!Object.values(scaled).every(validAmount)) return toast('换算后的份量过大，请检查热量')
+      Object.assign(edited, scaled, { name, kcal, meal })
+      // A blank or unchanged field is not an explicit zero in a sparse row.
+      for (const [id, key, value] of [['mCarbs','carbs',carbs], ['mFat','fat',fat], ['mProtein','protein',protein]]) {
+        if ($(id).value.trim() && $(id).value !== $(id).dataset.shown) edited[key] = value
       }
-      if (edited.grams > 0 && prevKcal > 0) {
-        edited.grams = Math.max(1, Math.round((edited.grams * kcal) / prevKcal))
-      }
-      Object.assign(edited, { name, kcal, carbs, fat, protein, meal, photo: draftPhotos[0] || '' })
+      if (draftPhotos[0] || edited.photo) edited.photo = draftPhotos[0] || ''
       cleanupRemovedOriginals()
-      toast('已保存修改')
     } else {
-      state.meals.push({ id: uid(), date: viewDate, meal, name, grams: 0, servings: 0, kcal, carbs, fat, protein, photo: draftPhotos[0] || '' })
+      state.meals.push({ id: uid(), date: viewDate, ts: Date.now(), meal, name, grams: 0, servings: 0, kcal, carbs, fat, protein, photo: draftPhotos[0] || '' })
       // 记成功就清掉草稿，下次开弹窗是干净的。
       // 注意顺序：必须先清空输入框再 closeModal()，否则 closeModal 里的
       // saveDraft() 会把还没清空的表单又存回草稿，出现「记完内容还在」。
@@ -2758,13 +2950,11 @@ function bind() {
       for (const id of DRAFT_FIELDS) $(id).value = ''
       resetPhotos('m')
       rememberFood(name, kcal, carbs, fat, protein)
-      toast(`已记录 ${name}`)
     }
-    editingId = null
-    save()
     closeModal()
+    save(true)
     renderToday()
-    renderStats()
+    if($('view-stats').classList.contains('active'))renderStats()
   }
 
   // exercise modal
@@ -2780,7 +2970,7 @@ function bind() {
       $('paneExLib').style.display = tab === 'lib' ? '' : 'none'
       $('paneExCustom').style.display = tab === 'custom' ? '' : 'none'
       $('paneExDetail').style.display = 'none'
-      if (tab === 'custom') setTimeout(() => $('eName').focus(), 50)
+      if (tab === 'custom') focusWhenOpen('eName',50)
       if (tab === 'custom') updateCustomExCalc()
     }
   })
@@ -2795,20 +2985,12 @@ function bind() {
   $('eDur').oninput = () => updateExCalc(true)
   $('eKcal').oninput = () => updateExCalc(false)
   initPhotoUI()
-  // 清掉没有任何记录引用的旧图片，避免 images 目录无限长大
-  setTimeout(() => {
-    const used = []
-    for (const m of state.meals) if (m.photo) used.push(m.photo)
-    for (const e of state.exercises) if (e.photo) used.push(e.photo)
-    for (const f of state.customFoods) if (f.photo) used.push(f.photo)
-    for (const p of state.feed || []) if (p.img && !String(p.img).startsWith('data:')) used.push(p.img)
-    window.lean.collectImages(used).catch(() => {})
-  }, 1500)
+  // No startup photo sweep during the original-profile upgrade.
   $('confirmEx').onclick = confirmEx
   $('backToEx').onclick = () => {
     $('paneExDetail').style.display = 'none'
     $('paneExLib').style.display = ''
-    setTimeout(() => $('exSearch').focus(), 30)
+    focusWhenOpen('exSearch',30)
   }
 
   const updateCustomEx = () => updateCustomExCalc()
@@ -2826,32 +3008,17 @@ function bind() {
   $('saveCustomEx').onclick = () => {
     const name = $('eName').value.trim()
     if (!name) return toast('先填运动名称')
-    if (exMode() === 'unit') {
-      const per = Math.max(1, Number($('ePer').value) || 10)
-      const kcalPer = Number($('eKcalPer').value)
-      const unit = $('eUnit').value.trim() || '次'
-      const qty = Math.max(1, Number($('eQty').value) || per)
-      if (!Number.isFinite(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
-      const kcal = Math.round((kcalPer / per) * qty)
-      state.exercises.push({ id: uid(), date: viewDate, name, qty, unit, kcal, photo: draftPhotos[0] || '' })
-      rememberUnitExercise(name, per, kcalPer, unit)
-      save()
-      closeExModal()
-      renderToday()
-      renderStats()
-      return toast(`已记录 ${name}`)
-    }
-    const perHour = Number($('eKcalH').value)
-    const minutes = Math.max(1, Number($('eMinutes').value) || 60)
-    if (!Number.isFinite(perHour) || perHour <= 0) return toast('名称和每小时热量都要填')
-    const kcal = Math.round((perHour * minutes) / 60)
-    state.exercises.push({ id: uid(), date: viewDate, name, minutes, unit: '分钟', kcal, photo: draftPhotos[0] || '' })
-    rememberExercise(name, perHour)
+    const entry = customExerciseInput()
+    if (entry.error) return toast(entry.error)
+    const { kcal, unit, qty, per, kcalPer, minutes, perHour } = entry
+    const amount = minutes === undefined ? { qty, unit } : { minutes, unit: '分钟' }
+    state.exercises.push({ id: uid(), date: viewDate, name, ...amount, kcal, photo: draftPhotos[0] || '' })
+    if (minutes === undefined) rememberUnitExercise(name, per, kcalPer, unit)
+    else rememberExercise(name, perHour)
     save()
     closeExModal()
     renderToday()
     renderStats()
-    toast(`已记录 ${name}`)
   }
 
   // weight
@@ -2863,13 +3030,17 @@ function bind() {
     if (!Number.isFinite(kg) || kg < 20 || kg > 400) return toast('体重填得不太对')
     const exist = state.weights.find((w) => w.date === key)
     if (exist) exist.kg = round2(kg)
-    else state.weights.push({ date: key, kg: round2(kg) })
+    else {
+      if(removedWeights.has(key))removalClicks.push({table:'weights',id:key,undo:true})
+      const id=removedWeights.has(key)?removedWeights.get(key):uid()
+      state.weights.push({ ...(id==null?{}:{id}), date:key, kg:round2(kg) })
+      removedWeights.delete(key)
+    }
     save()
     renderWeight()
     renderStats()
     renderToday()
     renderSettings()
-    toast(`已记录 ${labelOf(key)} 的体重`)
   }
 
   $('newPost').onclick = openPost
@@ -2895,7 +3066,7 @@ function bind() {
       }
       state.feed = state.feed || []
       state.feed.unshift({
-        id: 'p' + Date.now(),
+        id: uid(),
         ts: Date.now(),
         text,
         img: imgFile,
@@ -2905,7 +3076,6 @@ function bind() {
       $('postModal').classList.remove('on')
       save()
       renderFeed()
-      toast('已发布')
     } finally {
       $('postSend').disabled = false
     }
@@ -2920,57 +3090,40 @@ function bind() {
   }
   $('weightInput').onkeydown = (e) => { if (e.key === 'Enter') $('saveWeight').click() }
 
-  // settings
-  const p = () => state.profile
-  $('sSex').onchange = () => { p().sex = $('sSex').value; afterProfileChange() }
-  $('sAge').onchange = () => { p().age = Number($('sAge').value) || 25; afterProfileChange() }
-  $('sHeight').onchange = () => { p().height = Number($('sHeight').value) || 175; afterProfileChange() }
-  $('sActivity').onchange = () => { p().activity = Number($('sActivity').value); afterProfileChange() }
-  $('sTdee').onchange = () => {
-    const v = Number($('sTdee').value)
-    p().tdeeOverride = v > 0 && Math.abs(v - autoTdee()) > 0.5 ? Math.round(v) : null
-    afterProfileChange()
+  // Settings enter a separate explicitly authored local outbox.
+  const set=(e,values)=>settingDrafts.edit(values,e)
+  $('sSex').onchange=e=>set(e,{sex:e.target.value})
+  $('sAge').onchange=e=>set(e,{age:e.target.value.trim()===''?25:Number(e.target.value)})
+  $('sHeight').onchange=e=>set(e,{height:Number(e.target.value)||175})
+  $('sActivity').onchange=e=>set(e,{activity:Number(e.target.value)})
+  $('sTdee').onchange=e=>{
+    const v=Number(e.target.value)
+    return set(e,{tdeeOverride:v>0&&Math.abs(v-autoTdee())>.5?Math.round(v):null})
   }
-  $('sDeficit').onchange = () => { p().deficit = Math.round(Number($('sDeficit').value) || 0); afterProfileChange() }
-  $('sCredit').onchange = () => {
-    const v = Number($('sCredit').value)
-    p().exerciseCredit = Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.8
-    afterProfileChange()
+  $('sDeficit').onchange=e=>set(e,{deficit:Math.round(Number(e.target.value)||0)})
+  $('sCredit').onchange=e=>{
+    const v=Number(e.target.value)
+    return set(e,{exerciseCredit:Number.isFinite(v)&&v>=0&&v<=1?v:.8})
   }
-  $('sProTarget').onchange = () => {
-    const v = Number($('sProTarget').value)
-    p().proTarget = v > 0 ? Math.round(v) : null
-    afterProfileChange()
+  $('sProTarget').onchange=e=>{
+    const v=Number(e.target.value)
+    return set(e,{proTarget:v>0?Math.round(v):null})
   }
-  $('sCarbTarget').onchange = () => { p().carbTarget = Math.max(0, Number($('sCarbTarget').value) || 0); afterProfileChange() }
-  $('sCarbRange').onchange = () => { p().carbRange = Math.max(0, Number($('sCarbRange').value) || 0); afterProfileChange() }
-  $('sKcalFloat').onchange = () => { p().kcalFuzz = Math.max(0, Number($('sKcalFloat').value) || 0); afterProfileChange() }
-  $('calPrev').onclick = () => shiftCalMonth(-1)
-  $('calNext').onclick = () => shiftCalMonth(1)
-  $('calLow').onchange = () => {
-    const v = Math.min(100, Math.max(0, Math.round(Number($('calLow').value) || 0)))
-    $('calLow').value = v
-    p().kcalLow = v
-    renderStats()
-    renderSettings()
-    saveNow()
+  $('sCarbTarget').onchange=e=>set(e,{carbTarget:Math.max(0,Number(e.target.value)||0)})
+  $('sCarbRange').onchange=e=>set(e,{carbRange:Math.max(0,Number(e.target.value)||0)})
+  $('sKcalFloat').onchange=e=>set(e,{kcalFuzz:Math.max(0,Number(e.target.value)||0)})
+  $('calPrev').onclick=()=>shiftCalMonth(-1)
+  $('calNext').onclick=()=>shiftCalMonth(1)
+  $('calLow').onchange=e=>set(e,{kcalLow:Math.min(100,Math.max(0,Math.round(Number(e.target.value)||0)))})
+  $('sTargetWeight').onchange=e=>{
+    const v=Number(e.target.value)
+    return set(e,{targetWeight:v>0?round1(v):null})
   }
-  $('sTargetWeight').onchange = () => {
-    const v = Number($('sTargetWeight').value)
-    p().targetWeight = v > 0 ? round1(v) : null
-    afterProfileChange()
-  }
-  $('resetAuto').onclick = () => {
-    p().tdeeOverride = null
-    p().proTarget = null
-    p().deficit = 500
-    afterProfileChange()
-    toast('已按公式重算')
-  }
+  $('resetAuto').onclick=e=>set(e,{tdeeOverride:null,proTarget:null,deficit:500})
 
   $('openData').onclick = async () => {
-    const path = await window.lean.dataPath()
-    toast(path)
+    try { $('dataLocation').textContent = await window.lean.dataPath() }
+    catch (e) { toast(e.message || '无法读取数据文件位置') }
   }
 
   $('exportBackup').onclick = async () => {
@@ -2979,8 +3132,7 @@ function bind() {
     try {
       if (!await saveNow(true)) return toast('当前修改未保存，请先重试')
       const result = await window.lean.exportBackup()
-      if (result.canceled) return toast('已取消导出')
-      toast(result.ok ? '完整备份已导出到 ' + result.path : result.error || '导出失败')
+      if (!result.canceled && !result.ok) toast(result.error || '导出失败')
     } catch (err) {
       toast(err.message || '导出失败')
     } finally {
@@ -2989,17 +3141,16 @@ function bind() {
   }
 
   $('exportCsv').onclick = async () => {
-    const file = await window.lean.exportCsv(buildCsv(), `lean-${todayKey()}.csv`)
-    toast(file ? `已导出到 ${file}` : '已取消导出')
+    try { await window.lean.exportCsv(buildCsv(), `lean-${todayKey()}.csv`) }
+    catch (e) { toast(e.message || '导出失败') }
   }
 
   // 备份到云盘
   $('chooseBackupDir').onclick = async () => {
     if (typeof window.lean.chooseBackupDir !== 'function') return toast('这个版本还没有备份功能')
     const r = await window.lean.chooseBackupDir()
-    if (r.canceled) return toast('已取消')
+    if (r.canceled) return
     if (!r.ok) return toast(r.error || '选择失败')
-    toast(`已选好文件夹，可以备份或恢复`)
     refreshBackupInfo()
   }
 
@@ -3007,7 +3158,7 @@ function bind() {
     if (typeof window.lean.backupNow !== 'function') return toast('这个版本还没有备份功能')
     if (!await saveNow(true)) return
     const r = await window.lean.backupNow()
-    toast(r.ok ? '已备份到云盘文件夹' : r.error || '备份失败')
+    if (!r.ok) toast(r.error || '备份失败')
     refreshBackupInfo()
   }
 
@@ -3086,38 +3237,38 @@ async function restoreFile(file) {
 }
 
 window.prepareLeanClose = async () => {
-  if (!bootOk || restoring) return { ready: true }
+  if (!bootOk || restoring || (syncDiskReady&&!writing&&!saveTimer)) return { ready: true }
   return await saveNow(true) ? { ready: true } : { ready: false, data: snapshotForSave() }
 }
 
-function updateCustomExCalc() {
+function customExerciseInput() {
+  const positive = n => validAmount(n) && n > 0
+  let result
   if (exMode() === 'unit') {
-    const per = Math.max(1, Number($('ePer').value) || 10)
-    const kcalPer = Number($('eKcalPer').value) || 0
-    const qty = Number($('eQty').value) || 0
-    const unit = $('eUnit').value.trim() || '次'
-    const each = kcalPer / per
-    const kcal = Math.round(each * qty)
-    $('eUnitHint').textContent = kcalPer > 0
-      ? `${per} ${unit} = ${kcalPer} 大卡（每次 ${round1(each)} 大卡）${qty > 0 ? `，${qty} ${unit} 记 ${fmt(kcal)} 大卡` : ''}`
-      : '填 10 次 = 3 大卡，再填这次做了 100 次'
-    $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-    $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
-    return
+    const per = numericField('ePer'), kcalPer = numericField('eKcalPer')
+    const qty = numericField('eQty'), unit = $('eUnit').value.trim() || '次'
+    if (!positive(per) || !positive(kcalPer)) return { error: '每份数量和消耗都应大于 0' }
+    if (!positive(qty)) return { error: '完成数量应大于 0' }
+    result = { per, kcalPer, qty, unit, kcal: Math.round((kcalPer / per) * qty) }
+  } else {
+    const perHour = numericField('eKcalH'), minutes = numericField('eMinutes')
+    if (!positive(perHour) || Math.round(perHour) <= 0) return { error: '请填写每小时消耗，四舍五入后应大于 0' }
+    if (!positive(minutes)) return { error: '运动时长应大于 0' }
+    result = { perHour, minutes, kcal: Math.round((perHour * minutes) / 60) }
   }
-  const perHour = Number($('eKcalH').value) || 0
-  const minutes = Math.max(1, Number($('eMinutes').value) || 60)
-  const kcal = Math.round((perHour * minutes) / 60)
-  $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-  $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
+  return validAmount(result.kcal) ? result : { error: '请检查运动数量和消耗' }
 }
 
-function afterProfileChange() {
-  save()
-  renderSettings()
-  renderToday()
-  renderStats()
+function updateCustomExCalc() {
+  const { error, per, unit, kcalPer, qty, kcal } = customExerciseInput()
+  if (exMode() === 'unit') {
+    $('eUnitHint').textContent = error ||
+      `${per} ${unit} = ${kcalPer} 大卡（每次 ${round1(kcalPer / per)} 大卡），${qty} ${unit} 记 ${fmt(kcal)} 大卡`
+  }
+  $('eCustomKcal').textContent = error ? '—' : `${fmt(kcal)} kcal`
+  $('eCustomCredit').textContent = error ? '—' : creditText(viewDate, kcal, true)
 }
+
 
 /* ---------------- csv ---------------- */
 
@@ -3158,20 +3309,29 @@ function migrateData(loaded) {
   const from = Number(loaded.version) || 1
   const next = { ...structuredClone(DEFAULT_DATA), ...loaded, version: DATA_VERSION }
   next.profile = { ...DEFAULT_DATA.profile, ...(loaded.profile && typeof loaded.profile === 'object' ? loaded.profile : {}) }
+  const birth = next.profile.birthday
+  if (!Object.hasOwn(loaded.profile || {}, 'age') && typeof birth === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(birth) && birth >= '1900-01-01' && birth <= todayKey() &&
+      Number.isFinite(Date.parse(birth)) && new Date(birth).toISOString().startsWith(birth)) {
+    const today = todayKey()
+    next.profile.age = Number(today.slice(0,4)) - Number(birth.slice(0,4)) - Number(today.slice(5) < birth.slice(5))
+  }
   for (const key of DATA_ARRAYS) next[key] = Array.isArray(loaded[key]) ? loaded[key] : []
 
   // v1 只存「热量上限」，换算成目标缺口
-  if (next.profile.calTarget) {
-    const computed = tdeeFromProfile(next.profile)
-    next.profile.deficit = Math.max(0, Math.round(computed - next.profile.calTarget))
-    delete next.profile.calTarget
+  const target = next.profile.calTarget
+  if (typeof target === 'number' && Number.isFinite(target) && target > 0) {
+    const deficit = Math.round(tdeeFromProfile(next.profile, next.weights) - target)
+    if (Number.isSafeInteger(deficit)) {
+      next.profile.deficit = deficit
+      delete next.profile.calTarget
+    }
   }
 
   // v2 → v3：冷知识从全局偏移改成「每天锁定一条」，老偏移并到当天
   if (!next.tipByDate || typeof next.tipByDate !== 'object') next.tipByDate = {}
   if (typeof next.tipOffset === 'number' && next.tipOffset) {
-    const d = new Date()
-    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const key = todayKey()
     if (next.tipByDate[key] === undefined) next.tipByDate[key] = ((next.tipOffset % TIPS.length) + TIPS.length) % TIPS.length
     delete next.tipOffset
   }
@@ -3181,10 +3341,10 @@ function migrateData(loaded) {
 }
 
 /** 用某份 profile 算自动消耗（迁移时 state 还没换过来） */
-function tdeeFromProfile(p) {
-  const weight = latestWeight() ?? 70
-  const base = 10 * weight + 6.25 * Number(p.height) - 5 * Number(p.age) + (p.sex === 'male' ? 5 : -161)
-  return Math.round(base * (Number(p.activity) || 1.375))
+function tdeeFromProfile(p, weights) {
+  if (Number.isSafeInteger(p.tdeeOverride) && p.tdeeOverride > 0 && p.tdeeOverride <= 100000)
+    return p.tdeeOverride
+  return Math.round(bmr(p, latestWeight(weights) ?? 70) * p.activity)
 }
 
 /**
@@ -3215,6 +3375,8 @@ async function boot() {
   foodNames = null
   exerciseLib = await window.lean.loadExercises()
   const loaded = await window.lean.loadData()
+  if(typeof window.lean.dataPath==='function'&&/[\\/]offline-v1[\\/]data\.json$/i.test(await window.lean.dataPath()))
+    DRAFT_KEY+='-guest'
   if (loaded?.backupFailed) {
     document.querySelector('.app').hidden = true
     $('recoveryPanel').hidden = false
@@ -3255,7 +3417,13 @@ async function boot() {
     return
   }
   const migrated = migrateData(loaded)
+  persistedSettings=captureRawSettings(loaded, migrated)
   if (migrated) state = migrated
+  bindFavoriteKeys()
+  // A healthy V3 journal just read from main is already committed. This is
+  // not a save or a recovery permission; pending local edits, goal writes and
+  // any newer IO still clear this flag through the ordinary save pipeline.
+  syncDiskReady=loaded===null||!!migrated&&loaded?.version===DATA_VERSION
 
   bind()
   initMealPick()
@@ -3265,7 +3433,49 @@ async function boot() {
   renderSettings()
   setSaveStatus('saved')
   bootOk = true
-  if (rememberGoals() && loaded) save()
+  window.LeanAccount?.init({
+    flush:() => !restoring && bootOk && (syncDiskReady&&!writing&&!saveTimer?true:saveNow(true)),
+    writing:() => writing!==0,
+    isSaved:() => syncDiskReady && !restoring && bootOk,
+    async refresh(fromDisk) {
+      const loaded=fromDisk??await window.lean.loadData()
+      const journal=!loaded?.recoveryRequired&&!loaded?.upgradeRequired&&!loaded?.backupFailed&&migrateData(loaded)
+      if(!journal)throw Error('同步后重新打开记录失败')
+      // Retain handlers on untouched groups only for byte-identical rows.
+      // A different date, order, exercise or edit forces a full view render.
+      let appended
+      if(fromDisk&&journal.meals.length===state.meals.length+1&&
+         JSON.stringify(journal.meals.slice(0,-1))===JSON.stringify(state.meals)&&
+         JSON.stringify(journal.exercises)===JSON.stringify(state.exercises)){
+        appended=journal.meals.at(-1)
+        journal.meals=state.meals.concat(appended)
+        journal.exercises=state.exercises
+      }
+      state=journal
+      for(const [date,id] of removedWeights){
+        const row=journal.weights.find(w=>w.date===date)
+        if(row&&row.id!==id)removedWeights.delete(date)
+      }
+      persistedSettings=captureRawSettings(loaded, journal)
+      projectSettingsView(false)
+      bindFavoriteKeys()
+      syncDiskReady=true
+      // Each view refreshes on entry. The current one must render immediately
+      // from the authoritative post-apply reload, not a speculative event.
+      const active=document.querySelector('.nav button.active')?.dataset.view
+      if(active==='weight')renderWeight()
+      else if(active==='feed')renderFeed()
+      else if(active==='stats')renderStats()
+      else if(active==='settings')renderSettings()
+      else renderToday(appended)
+      setSaveStatus('saved')
+    },
+    home:() => activateView('today'),
+    enter:() => activateView('sync'),
+    route:name=>activateView(name),
+    reload:() => { restoring = true; clearTimeout(saveTimer); location.reload() }
+  })
+  settingDrafts.bind()
   // Read only on explicit request. No GPT settings, prompts or replies in snapshots.
   window.LeanGPT?.init({
     date: () => viewDate, today: todayKey,
@@ -3285,9 +3495,10 @@ async function boot() {
     if (now === shownDay) return
     const previous = shownDay
     shownDay = now
+    projectSettingsView(false)
     if (viewDate === previous || viewDate > now) viewDate = now
     if ($('weightDate').value === previous) $('weightDate').value = now
-    if (rememberGoals()) save()
+    void settingDrafts.pump()
     renderToday()
     renderWeight()
     renderStats()

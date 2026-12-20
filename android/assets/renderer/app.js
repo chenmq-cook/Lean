@@ -34,12 +34,16 @@ const DEFAULT_DATA = {
   tipByDate: {}
 }
 
+const profileSources = new WeakMap()
 let state = structuredClone(DEFAULT_DATA)
+// Rendering may assume a display fallback; an unfilled profile must not
+// gain a persisted declared age on the first ordinary journal save.
+delete state.profile.age
 let foods = []
 let exerciseLib = []
 let selectedFood = null
 let selectedEx = null
-let editingId = null
+let editingMeal = null
 let editingCustomFood = null
 let editingCustomEx = null
 let viewDate = ''
@@ -56,8 +60,8 @@ const $ = (id) => document.getElementById(id)
 const pad = (n) => String(n).padStart(2, '0')
 
 function todayKey() {
-  const d = new Date()
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const d = new Date(Date.now()+8*60*60*1000)
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
 }
 
 function parseDay(key) {
@@ -90,14 +94,136 @@ function fmtKg(n) {
   return s.endsWith('0') ? s.slice(0, -1) : s
 }
 
+// The Android fixture owns its editor and the only final Save. These
+// calls open a UI; they do not send record values, credentials or write intent.
+const fixtureLegacyKinds=new Set()
+function fixtureEditorsEnabled(kind) { return !fixtureLegacyKinds.has(kind)&&window.leanUseFixtureEditors?.(kind)===true }
+let fixtureEditorOpening=false
+const fixtureUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+function requestFixtureEditor(event,open,fallback,onOpened,onResult) {
+  if(!event?.isTrusted){onResult?.('rejected');return}
+  if(fixtureEditorOpening){onResult?.('busy');return}
+  fixtureEditorOpening=true
+  Promise.resolve().then(open).then(result=>{
+    if(result?.code==='editorOpened')onOpened?.()
+    else if(result?.code==='disabled')fallback?.()
+    else if(result?.code==='busy')toast('已有编辑窗口，请先完成或取消。')
+    else if(result?.code==='reviewOffline')toast('暂时无法核对。请联网，等其他改动同步后再试。')
+    else toast('暂时无法打开编辑窗口，本次未同步。')
+    onResult?.(result?.code)
+  }).catch(()=>{toast('无法确认编辑窗口状态，请返回后重试。');onResult?.('error')})
+    .finally(()=>{fixtureEditorOpening=false})
+}
+
+const fixtureLegacyRecordKinds=new Set()
+function fixtureRecordEnabled(kind) {
+  return !fixtureLegacyRecordKinds.has(kind)&&window.leanUseFixtureRecordEditors?.(kind)===true
+}
+function openFixtureRecord(event,kind,date,selectionId,fallback,opened) {
+  if(!event?.isTrusted)return
+  // The selected diary day is a locator, never an ID or a write grant.
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+      Number.isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date){
+    toast('日期需要重新选择。本机记录未改动。')
+    return
+  }
+  requestFixtureEditor(event,()=>window.lean.sync.openFixtureRecordEditor(kind,date,selectionId),()=>{
+    if(kind==='exercise'){
+      toast('运动同步入口还未就绪，这次没有保存。请重新打开重试。')
+      return
+    }
+    fixtureLegacyRecordKinds.add(kind)
+    fallback?.()
+  },opened)
+}
+window.leanRestoreLegacyExerciseEditor=(date,id)=>{
+  if(!fixtureRecordEnabled('exercise')||date!==viewDate||document.hidden||$('exModal').classList.contains('on'))return
+  const known=id==null?[]:allExercises().filter(row=>(row.custom&&row.id===id)||row.builtinLocator===id)
+  if(id!==null&&(typeof id!=='string'||known.length!==1))return
+  openExModal()
+  if(known.length===1){selectEx(known[0]);return}
+  document.querySelectorAll('#exModal .tabs button').forEach(b=>b.classList.toggle('on',b.dataset.extab==='custom'))
+  $('paneExLib').style.display='none'
+  $('paneExCustom').style.display=''
+  updateCustomExCalc()
+}
+function exerciseDraftPresent(){
+  return ['eName','eKcalH','eKcalPer','eQty'].some(id=>$(id).value.trim())||
+    $('eMinutes').value!=='60'||$('ePer').value!=='10'||$('eUnit').value!=='次'||draftPhotos.length>0
+}
+function weightDateChoice(){return $('weightDate').value}
+function weightExisting(){
+  return state.weights.find(row=>row.date===weightDateChoice())
+}
+function fixtureWeightUsable(){
+  if(!fixtureRecordEnabled('weight'))return false
+  const field=$('weightInput'),rec=weightExisting()
+  // Capability can appear while the legacy form is being filled. Never
+  // turn that partly typed local form into a second native form.
+  return field.readOnly||field.value===(rec==null?'':String(rec.kg))
+}
+function renderFixtureWeightHint(){
+  const field=$('weightInput'),button=$('saveWeight'),hint=$('weightHint')
+  if(!field||!button||!hint)return
+  const on=fixtureWeightUsable(),rec=weightExisting()
+  field.readOnly=on
+  if(on){
+    field.setAttribute('aria-haspopup','dialog')
+    button.setAttribute('aria-haspopup','dialog')
+    hint.textContent=rec?'点体重或「更新」编辑这一天。':'点体重或「记录」打开录入。'
+  }else{
+    field.removeAttribute('aria-haspopup')
+    button.removeAttribute('aria-haspopup')
+    hint.textContent=rec?'这一天已记录，修改后点「更新」':'这一天还没记，填个数点「记录」'
+  }
+}
+window.leanRefreshFixtureWeightEditor=renderFixtureWeightHint
+function beginFixtureWeight(event) {
+  const field=$('weightInput')
+  field.blur()
+  openFixtureRecord(event,'weight',weightDateChoice(),null,()=>{
+    renderFixtureWeightHint()
+    field.focus()
+  })
+}
+
+function bindFixtureSettings(id,kind) {
+  const field=$(id+'Trigger')||$(id)
+  if(!field)return
+  const open=event=>{
+    if(field.disabled||!fixtureEditorsEnabled(kind))return
+    event.preventDefault();event.stopImmediatePropagation()
+    if(!event.isTrusted)return
+    field.blur()
+    requestFixtureEditor(event,()=>window.lean.sync.openFixtureSettingsEditor(kind),()=>{
+      fixtureLegacyKinds.add(kind)
+      if(typeof field.onclick==='function')field.onclick(event)
+      else field.focus()
+    })
+  }
+  field.addEventListener('click',open,true)
+  field.addEventListener('keydown',event=>{
+    if(!event.isComposing&&!event.repeat&&event.key==='Enter')open(event)
+  },true)
+}
+
+function refreshBudgetAgeEntry() {
+  const entry=$('setBudgetAge')
+  const age=state.profile?.age
+  const hasAge=Number.isInteger(age)&&age>=0&&age<=150
+  entry.hidden=!$('sAge').disabled||hasAge||!fixtureEditorsEnabled('age')
+}
+window.leanRefreshBudgetAgeEntry=refreshBudgetAgeEntry
+
 function uid() {
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID()
   return 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
 
 function toast(msg, opts) {
-  const el = $('toast')
   const act = (opts && opts.action) || null
+  // A background failure must not remove a still-valid undo button.
+  const el = $(act ? 'toast' : 'toastError')
   el.innerHTML = `<span class="toast-msg">${escapeHtml(msg)}</span>` + (act ? '<button class="toast-act">撤销</button>' : '')
   el.classList.add('on')
   clearTimeout(el._t)
@@ -108,10 +234,15 @@ function toast(msg, opts) {
       undone = true
       el.classList.remove('on')
       clearTimeout(el._t)
+      el.replaceChildren()
       act.run()
     }
   }
-  el._t = setTimeout(() => el.classList.remove('on'), act ? 6000 : 1600)
+  el._t = setTimeout(() => {
+    undone = true
+    el.classList.remove('on')
+    if (act) el.replaceChildren()
+  }, act ? 6000 : 1600)
 }
 
 function escapeHtml(s) {
@@ -139,7 +270,7 @@ async function refreshBackupInfo() {
 }
 
 function defaultMeal() {
-  const h = new Date().getHours()
+  const h = new Date(Date.now()+8*3600000).getUTCHours()
   if (h < 10) return 'breakfast'
   if (h < 15) return 'lunch'
   if (h < 21) return 'dinner'
@@ -148,20 +279,19 @@ function defaultMeal() {
 
 /* ---------------- profile / targets ---------------- */
 
-function latestWeight() {
+function latestWeight(weights = state.weights) {
   const today = todayKey()
   let latest = null
-  for (const w of state.weights) {
-    if (w.date <= today && Number(w.kg) > 0 && (!latest || w.date >= latest.date)) latest = w
+  for (const w of weights) {
+    if (w && typeof w.date === 'string' && w.date <= today && Number.isFinite(Number(w.kg)) && Number(w.kg) > 0 && (!latest || w.date >= latest.date)) latest = w
   }
   return latest ? Number(latest.kg) : null
 }
 
 function bodyWeight() { return latestWeight() ?? 70 }
 
-function bmr() {
-  const p = state.profile
-  const base = 10 * bodyWeight() + 6.25 * p.height - 5 * window.leanBirthday.age(p)
+function bmr(p = state.profile, weight = bodyWeight()) {
+  const base = 10 * weight + 6.25 * p.height - 5 * window.leanBirthday.age(p)
   return Math.round(p.sex === 'male' ? base + 5 : base - 161)
 }
 
@@ -185,8 +315,18 @@ function currentGoal() {
     kcalFuzz: calorieFuzz(), kcalLow: calorieLow()
   }
 }
-function rememberGoals() {
-  return bootOk && !restoring && !window.lean.reloaded && window.LeanGoals.remember(state, todayKey(), currentGoal())
+function rememberExplicitTodayGoal() {
+  if(!bootOk||restoring||window.lean.reloaded)return false
+  const day=todayKey(), history=state.goalHistory
+  // Do not overwrite an invalid/null history object or an explicit unknown
+  // point, and do not mutate history merely to display a calculated goal.
+  if(history!==undefined&&(!history||typeof history!=='object'||Array.isArray(history)))return false
+  const own=history&&Object.prototype.hasOwnProperty.call(history,day)
+  const prior=own?history[day]:null
+  if(own&&!window.LeanGoals.valid(prior))return false
+  if(!window.LeanGoals.remember(state,day,currentGoal()))return false
+  if(own)state.goalHistory={...state.goalHistory,[day]:{...prior,...state.goalHistory[day]}}
+  return true
 }
 function goalOn(date) {
   const today = todayKey()
@@ -223,7 +363,7 @@ function setSaveStatus(kind) {
     el.textContent = '保存失败 · 点这里重试'
   } else {
     const d = new Date()
-    el.textContent = `已保存 ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    el.textContent = `已存本机 ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   el.disabled = kind !== 'error'
   el.classList.toggle('err', kind === 'error')
@@ -232,31 +372,177 @@ function setSaveStatus(kind) {
 
 /** 存盘前统一盖上当前结构版本号，老版本数据会被 migrateData 先补成新结构 */
 function snapshotForSave() {
-  rememberGoals()
-  return { ...state, profile: { ...state.profile, age: window.leanBirthday.age(state.profile) }, version: DATA_VERSION }
+  const next = { ...state, profile: { ...state.profile }, version: DATA_VERSION }
+  if (quickCloudArea()) {
+    // A generic diary edit must not promote display defaults to authored
+    // settings. Keep explicit values (even defaults), null and missing distinct.
+    const raw = profileSources.get(state.profile)
+    for (const [key,value] of Object.entries(DEFAULT_DATA.profile)) {
+      if (!Object.prototype.hasOwnProperty.call(raw || {},key) && next.profile[key] === value) delete next.profile[key]
+    }
+    if (!Object.keys(next.profile).length && raw == null) {
+      if (raw === null) next.profile = null
+      else delete next.profile
+    }
+  }
+  return next
 }
 
-function save() {
-  rememberGoals() // 不能等到防抖定时器触发，午夜前最后一次更改可能晚于零点落盘。
+const removedWeights=new Map()
+const removals=[]
+function markRemoval(event,table,id,rowID='') {
+  if(!event?.isTrusted)return false
+  if(id!=null && String(id).trim())removals.push({table,id:String(id),rowID:String(rowID||'')})
+  return true
+}
+let confirmedSaveGeneration=0
+let openedWithoutDiskLedger=false
+
+function save(confirmed=false) {
+  let expedite=false
+  if(confirmed && typeof window.leanSyncFast==='function') {
+    try { expedite=window.leanSyncFast()===true } catch (_) { /* keep the normal local save path */ }
+  }
+  const generation=++confirmedSaveGeneration
   setSaveStatus('saving')
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { saveNow(true) }, 150)
+  if(removals.length) { saveNow(true); return }
+  const writeLatest=()=>{
+    if(generation===confirmedSaveGeneration)void saveNow(true)
+  }
+  if(expedite)Promise.resolve().then(writeLatest)
+  else saveTimer=setTimeout(writeLatest,150)
 }
 
 async function saveNow(silent) {
+  const writing=++confirmedSaveGeneration
   clearTimeout(saveTimer)
   try {
-    await window.lean.saveData(snapshotForSave())
-    setSaveStatus('saved')
-    if (!silent) toast('已保存')
+    const ops=removals.slice()
+    await window.lean.saveData(snapshotForSave(),ops)
+    removals.splice(0,ops.length)
+    if(writing===confirmedSaveGeneration){
+      setSaveStatus('saved')
+    }
     return true
   } catch (err) {
     // 磁盘满、文件被占用都走这里：界面要留着，让用户能重试，而不是整页报错
     console.error('[Lean] 保存失败', err)
-    setSaveStatus('error')
-    if (!silent) toast(`保存失败：${err && err.message ? err.message : '写不进磁盘'}`)
+    if(writing===confirmedSaveGeneration)setSaveStatus('error')
+    if (!silent && writing===confirmedSaveGeneration) toast(`保存失败：${err && err.message ? err.message : '写不进磁盘'}`)
     return false
   }
+}
+
+// Native reports a result, not JS-authorized journal data. Read the
+// independently committed file only; do not replay a save or navigate.
+let nativeRedrawSerial=0
+window.leanNativeSaveResult=async receipt=>{
+  if(!window.leanInReadOnlyFixture?.()||!receipt||receipt.savedLocal!==true)return
+  if(catalogReturn?.kind===receipt.kind)catalogReturn=null
+  const seq=++nativeRedrawSerial,generation=confirmedSaveGeneration
+  const safe=()=>seq===nativeRedrawSerial&&generation===confirmedSaveGeneration&&
+    window.leanCanRedrawFromNative?.()===true&&!window.lean.reloaded
+  const waiting=()=>setQuickNotice('已保存在本机，稍后重新打开核对。')
+  if(!safe()){waiting();return}
+  try{
+    const loaded=await window.lean.loadData()
+    if(seq!==nativeRedrawSerial)return
+    if(!safe()||!loaded||loaded.version!==DATA_VERSION||
+      loaded.backupFailed||loaded.upgradeRequired||loaded.recoveryRequired){waiting();return}
+    const parsed=migrateData(loaded)
+    if(!parsed){waiting();return}
+    observeMyArchivedHeight(loaded)
+    state=parsed
+    foodNames=null
+    refreshFavoriteProjection()
+    if($('view-today').classList.contains('active'))renderToday()
+    else if($('view-weight').classList.contains('active'))renderWeight()
+    else if($('view-feed').classList.contains('active'))renderFeed()
+    else if($('view-stats').classList.contains('active'))renderStats()
+    else if($('view-my').classList.contains('active'))renderMyMeasurements()
+    else if($('view-settings').classList.contains('active'))renderSettings()
+    setSaveStatus('saved')
+    if(receipt.cloud==='unconfirmed'||receipt.cloud==='review')setQuickNotice('已存本机 · 同步待核对')
+    return true
+  }catch{if(seq===nativeRedrawSerial)waiting()}
+}
+
+// The scope, data, hash and revision are issued by the authenticated Native
+// foreground receive lane. Renderer only advertises whether it can replace
+// its clean in-memory view in this same event stack. No PUT or saveData here.
+let deferredForegroundOffer=null
+const canUseForegroundOffer=()=>!document.hidden&&window.leanCanRedrawFromNative?.()===true&&!window.lean.reloaded
+let deferredMealDeletions=false
+// The native side alone may authorize a delete. Accept a verified local CAS in
+// this stack only while the editor is clean; a status change is never a write.
+window.leanMealDeletionChanged=()=>{
+  refreshMealDeletions()
+  deferredMealDeletions=true
+  if(!canUseForegroundOffer())return
+  try{
+    const result=window.lean.sync.acceptMealDeletions()
+    if(result?.code==='waitForEditor')return
+    deferredMealDeletions=false
+    if(result?.code==='applied'){
+      const next=result.localData
+      if(!next||next.version!==DATA_VERSION||next.backupFailed||next.upgradeRequired||next.recoveryRequired)return
+      const parsed=migrateData(next)
+      if(!parsed)return
+      ++nativeRedrawSerial;observeMyArchivedHeight(next);state=parsed;foodNames=null
+      refreshFavoriteProjection()
+      if($('view-stats').classList.contains('active'))renderStats()
+      else if($('view-my').classList.contains('active'))renderMyMeasurements()
+      setSaveStatus('saved')
+    }
+    if($('view-today').classList.contains('active'))renderToday()
+  }catch{deferredMealDeletions=false;window.leanForegroundState?.('review')}
+}
+function retryDeferredForeground(){
+  if(deferredMealDeletions&&canUseForegroundOffer())window.leanMealDeletionChanged()
+  if(!deferredForegroundOffer||!canUseForegroundOffer())return
+  const offer=deferredForegroundOffer;deferredForegroundOffer=null
+  window.leanForegroundOffer?.(offer)
+}
+window.leanRetryForegroundWhenClean=retryDeferredForeground
+document.addEventListener('focusout',()=>queueMicrotask(retryDeferredForeground),true)
+const watchForegroundSeams=()=>{
+  const observer=new MutationObserver(retryDeferredForeground)
+  for(const id of ['modal','exModal','postModal','cfModal','ceModal','goalForm','saveText']){
+    const node=document.getElementById(id)
+    if(node)observer.observe(node,{attributes:true,attributeFilter:['class','hidden']})
+  }
+}
+window.addEventListener('DOMContentLoaded',watchForegroundSeams,{once:true})
+window.leanForegroundOffer=offer=>{
+  if(!window.leanInReadOnlyFixture?.()||!offer||typeof offer.code!=='string')return
+  const announce=code=>window.leanForegroundState?.(code)
+  if(offer.code!=='candidate'){deferredForegroundOffer=null;announce(offer.code);return}
+  if(!/^[0-9a-f-]{36}$/i.test(offer.offerId||'')||!Number.isSafeInteger(offer.revision)){announce('review');return}
+  if(!canUseForegroundOffer()){deferredForegroundOffer=offer;announce('review');return}
+  deferredForegroundOffer=null
+  try{
+    // This is the synchronous Android bridge: no another user event can
+    // occur between the clean check and replacing the displayed snapshot.
+    const received=window.lean.sync.acceptForeground(offer.offerId)
+    if(received?.code==='waitForEditor'){deferredForegroundOffer=offer;announce('review');return}
+    if(received?.code!=='applied'){announce(received?.code||'review');return}
+    if(received.revision!==offer.revision||!received.localData||received.localData.version!==DATA_VERSION||
+      received.localData.backupFailed||received.localData.upgradeRequired||received.localData.recoveryRequired){
+      announce('review');return
+    }
+    const parsed=migrateData(received.localData)
+    if(!parsed){announce('review');return}
+    ++nativeRedrawSerial;observeMyArchivedHeight(received.localData);state=parsed;foodNames=null
+    refreshFavoriteProjection()
+    if($('view-today').classList.contains('active'))renderToday()
+    else if($('view-weight').classList.contains('active'))renderWeight()
+    else if($('view-feed').classList.contains('active'))renderFeed()
+    else if($('view-stats').classList.contains('active'))renderStats()
+    else if($('view-my').classList.contains('active'))renderMyMeasurements()
+    else if($('view-settings').classList.contains('active'))renderSettings()
+    setSaveStatus('saved');announce('applied')
+  }catch{announce('review')}
 }
 
 /* ---------------- aggregates ---------------- */
@@ -270,7 +556,65 @@ function totalsOf(list) {
   }), { kcal: 0, carbs: 0, fat: 0, protein: 0 })
 }
 
-function mealsOf(date) { return state.meals.filter((m) => m.date === date) }
+// A recorded delete intent hides the row immediately: it leaves the list
+// and every total at tap time, while native pushes the tombstone when
+// online. The physical row remains in state until the cloud tombstone is
+// installed, so generic saves still carry it and cannot resurrect it.
+let mealDeletionCache = {}
+// Ids tapped for deletion whose native intent has not been read back yet.
+// They hide the row from the tap itself (optimistic feedback); a native
+// status containing the id confirms them, a native failure or the timeout
+// rolls them back so the row reappears instead of vanishing on a dead tap.
+const optimisticMealDeletions = new Map()
+function refreshMealDeletions() {
+  try {
+    const status = window.lean.sync.mealDeletionStatus()
+    const next = {}
+    if (status && typeof status === 'object') {
+      // Native keys may carry the row's own id spelling (e.g. uppercase);
+      // lookups are lowercase, so normalize every key on the way in.
+      for (const [id, phase] of Object.entries(status)) next[String(id).toLowerCase()] = phase
+    }
+    mealDeletionCache = next
+  } catch { /* keep the last known intents; a deleted row stays hidden */ }
+  for (const id of [...optimisticMealDeletions.keys()]) {
+    if (mealDeletionCache[id]) optimisticMealDeletions.delete(id)
+    else mealDeletionCache[id] = 'pending'
+  }
+  return mealDeletionCache
+}
+function beginOptimisticMealDeletion(m) {
+  const id = String(m.id).toLowerCase()
+  if (optimisticMealDeletions.has(id)) return
+  // The native choice expires after 60s; past that the tap cannot land.
+  const timer = setTimeout(() => {
+    if (rollbackOptimisticMealDeletion(id)) toast('删除未确认，记录已恢复，请重试。')
+  }, 65000)
+  optimisticMealDeletions.set(id, timer)
+  mealDeletionCache[id] = 'pending'
+  renderToday()
+  renderStats()
+}
+function rollbackOptimisticMealDeletion(id) {
+  const key = String(id).toLowerCase()
+  if (!optimisticMealDeletions.has(key)) return false
+  clearTimeout(optimisticMealDeletions.get(key))
+  optimisticMealDeletions.delete(key)
+  refreshMealDeletions()
+  renderToday()
+  renderStats()
+  return true
+}
+function leanMealDeletionFailed(id) {
+  // Native already toasted the failure; just bring the row back.
+  rollbackOptimisticMealDeletion(id)
+}
+window.leanMealDeletionFailed = leanMealDeletionFailed
+function mealDeletionPending(m) {
+  return !!(m && typeof m.id === 'string' && mealDeletionCache[m.id.toLowerCase()])
+}
+function visibleMeals() { return state.meals.filter((m) => !mealDeletionPending(m)) }
+function mealsOf(date) { return visibleMeals().filter((m) => m.date === date) }
 
 function amountLabel(m) {
   // 份数用「×n份」表示：2份 → ×2份，0.5份 → ×0.5份
@@ -283,7 +627,7 @@ function amountLabel(m) {
 
 /** 某一天默认的那条冷知识（只由日期决定，所以回看某天永远是同一条） */
 function defaultTipIndex(key) {
-  return Math.floor(parseDay(key) / 864e5) % TIPS.length
+  return Math.floor(Date.parse(key + 'T00:00:00+08:00') / 864e5) % TIPS.length
 }
 
 /** 每天按日期挑一条；用户手动「换一条」后记进 state.tipByDate，回看这天仍是换过的那条 */
@@ -296,6 +640,7 @@ function renderTip() {
 }
 
 function renderToday() {
+  refreshMealDeletions()
   const key = viewDate
   const dateText = labelOf(key)
   $('dateLabel').textContent = key.slice(0, 4) === todayKey().slice(0, 4) ? dateText.replace(/^\d{4}年/, '') : dateText
@@ -370,13 +715,304 @@ function renderToday() {
   renderExerciseList(key)
 }
 
+// Guest entries retain their original local-only path. A cloud tap names a
+// native action and the exact preimage; it never supplies a replacement row.
+let activeQuickReceipt=null
+const quickFields=['id','date','meal','name','grams','kcal','carbs','fat','protein','servings','unit','ts']
+function quickCloudArea(){
+  if(!window.LeanAndroid)return false
+  try{return window.lean.sync.cloudAreaInfo().cloud===true}
+  catch{return true} // Never fall back to generic save on an unknown cloud page.
+}
+function quickLocator(action,m){
+  const seen={}
+  for(const key of quickFields)if(Object.prototype.hasOwnProperty.call(m,key))seen[key]=m[key]
+  return JSON.stringify({op:action,day:action==='undo'?m.date:viewDate,seen})
+}
+function setQuickNotice(text){
+  const el=$('saveText')
+  if(!el.classList.contains('err')&&el.textContent!=='保存中…')el.textContent=text
+}
+// The renderer can open a native dialog, but only a native tap produces
+// a one-time confirmation token. It never submits record contents.
+const scopedDeleteReviewTables=new Set(['exercises','weights','customFoods'])
+let scopedDeleteReviewOpen=null
+window.leanScopedDeleteReviewInvalidate=()=>{scopedDeleteReviewOpen=null}
+function atScopedDeleteReview(){
+  return $('view-settings').classList.contains('active')&&
+    $('view-settings').dataset.settingsSection==='conflicts'&&!$('syncConflictGroup').hidden
+}
+window.leanScopedDeleteReviewRows=()=>{
+  if(!quickCloudArea())return []
+  try{
+    const rows=window.lean.sync.scopedDeleteReviewRows()
+    if(!Array.isArray(rows))return []
+    const seen=new Set()
+    return rows.filter(row=>{
+      if(!row||!scopedDeleteReviewTables.has(row.table)||!fixtureUuid.test(row.id||'')||
+         typeof row.label!=='string'||row.label.length>145||typeof row.date!=='string'||row.date.length>16)return false
+      const k=row.table+':'+row.id.toLowerCase()
+      if(seen.has(k))return false
+      seen.add(k);return true
+    })
+  }catch{return []}
+}
+window.leanOpenScopedDeleteReview=(event,row)=>{
+  if(!event?.isTrusted||scopedDeleteReviewOpen||!row||!scopedDeleteReviewTables.has(row.table)||
+     !fixtureUuid.test(row.id||'')||!atScopedDeleteReview())return
+  if(!canUseForegroundOffer()||!quickCloudArea())return toast('请先保存当前编辑，再核对这条删除。')
+  const open={table:row.table,id:row.id.toLowerCase()}
+  scopedDeleteReviewOpen=open
+  Promise.resolve().then(()=>{
+    if(scopedDeleteReviewOpen!==open||!atScopedDeleteReview()||!canUseForegroundOffer()||!quickCloudArea())return null
+    return window.lean.sync.openScopedDeleteReview(open.table,open.id)
+  }).then(result=>{
+    if(scopedDeleteReviewOpen!==open||result?.code==='editorOpened')return
+    scopedDeleteReviewOpen=null
+    if(!result||!atScopedDeleteReview())return
+    toast(result.code==='busy'?'请先关闭其他操作窗口。':'暂时无法核对这条删除。请联网后重新打开。')
+  }).catch(()=>{
+    if(scopedDeleteReviewOpen!==open)return
+    scopedDeleteReviewOpen=null
+    if(atScopedDeleteReview())toast('暂时无法打开核对窗口。没有改动记录。')
+  })
+}
+window.leanScopedDeleteReviewConfirmed=async (table,id,code,token)=>{
+  const open=scopedDeleteReviewOpen
+  if(!open||open.table!==table||open.id!==id)return
+  scopedDeleteReviewOpen=null
+  if(!atScopedDeleteReview()||!canUseForegroundOffer()||!quickCloudArea()||code==='cancelled')return
+  const retry=()=>toast('这条记录没有改动。请重新核对。')
+  if(code!=='confirmed'||!fixtureUuid.test(token||''))return retry()
+  let result
+  try{result=window.lean.sync.acceptScopedDeleteReview(token)}catch{return retry()}
+  if(result?.code!=='applied')return retry()
+  await window.leanNativeSaveResult?.({kind:'scopedDeleteReview',savedLocal:true,code:'appliedCloudLocally'})
+  window.leanRefreshScopedDeleteReviews?.()
+}
+window.leanQuickReviewRows=()=>{
+  if(!quickCloudArea())return []
+  try{
+    const flags=window.lean.sync.quickMealStatus()
+    refreshMealDeletions()
+    return state.meals.filter(m=>fixtureUuid.test(m.id||'')&&!mealDeletionPending(m)&&flags?.[m.id.toLowerCase()]==='review')
+      .map(({id,date,name})=>({id,date,name}))
+  }catch{return []}
+}
+window.leanOpenQuickReview=(event,m)=>{
+  if(!event?.isTrusted)return
+  if(!canUseForegroundOffer()||!quickCloudArea())return toast('请先完成当前编辑，再核对饮食记录。')
+  requestFixtureEditor(event,()=>window.lean.sync.openQuickReview(m.date,m.id))
+}
+window.leanQuickReviewConfirmed=token=>{
+  const stale=()=>toast('记录已变化或当前有编辑，请稍后重新核对。')
+  if(!token||!canUseForegroundOffer()||!quickCloudArea())return stale()
+  try{
+    const result=window.lean.sync.acceptQuickReview(token)
+    if(result?.code!=='applied'||result.localData?.version!==DATA_VERSION)return stale()
+    const parsed=migrateData(result.localData)
+    if(!parsed)return stale()
+    ++nativeRedrawSerial;observeMyArchivedHeight(result.localData);state=parsed;foodNames=null
+    refreshFavoriteProjection()
+    if($('view-today').classList.contains('active'))renderToday()
+    else if($('view-settings').classList.contains('active'))renderSettings()
+    else if($('view-stats').classList.contains('active'))renderStats()
+    window.leanForegroundState?.('applied')
+  }catch{stale()}
+}
+window.leanRefreshQuickStatus=()=>{
+  if(!quickCloudArea())return
+  let flags
+  try{flags=window.lean.sync.quickMealStatus()}catch{return}
+  for(const name of document.querySelectorAll('#mealList .name[data-quick-meal]')){
+    const phase=flags?.[name.dataset.quickMeal]
+    const label={pending:'待同步',review:'需核对',unconfirmed:'待确认'}[phase]
+    const old=name.querySelector('.quick-notice')
+    if(!label){old?.remove();continue}
+    const badge=old||document.createElement('small')
+    badge.className='quick-notice'
+    badge.dataset.phase=phase
+    if(phase==='review'){
+      badge.tabIndex=0;badge.setAttribute('role','button')
+      badge.setAttribute('aria-label','核对这条饮食的同步冲突')
+      badge.onkeydown=e=>{
+        if(!e.isTrusted||!['Enter',' '].includes(e.key))return
+        e.preventDefault()
+        const row=state.meals.find(m=>m.id?.toLowerCase?.()===name.dataset.quickMeal)
+        if(row)window.leanOpenQuickReview(e,row)
+      }
+    }else{
+      badge.removeAttribute('tabindex');badge.removeAttribute('role');badge.removeAttribute('aria-label')
+      badge.onkeydown=null
+    }
+    badge.textContent='〔'+label+'〕'
+    if(!old)name.prepend(badge)
+  }
+}
+window.leanQuickSyncResult=(receipt,code,id)=>{
+  window.leanRefreshQuickStatus()
+  if(receipt==='form')return window.leanNativeSyncResult?.(code,{id,table:'meals'})
+  if(!activeQuickReceipt||receipt!==activeQuickReceipt.key||
+      confirmedSaveGeneration!==activeQuickReceipt.generation)return
+  const text=code==='APPLIED_CLOUD'||code==='ALREADY_VISIBLE'?'本次已同步':
+    code==='OFFLINE'?'已存本机 · 待同步':'已存本机 · 同步待核对'
+  setQuickNotice(text)
+  const span=$('toast').querySelector('.toast-msg')
+  if(span&&span.dataset.quickReceipt===receipt)span.textContent=activeQuickReceipt.label+' · '+text
+}
+async function showQuickResult(result,action,m){
+  if(result?.code!=='localPending'&&result?.code!=='localPendingReview'){
+    if(result?.code==='quickFull')return toast('已有 512 条待同步饮食，联网同步后再记。这次没有保存。')
+    if(result?.code==='quickReview')return toast('这条记录正在核对。点名称查看详情，本次未保存。')
+    toast(result?.code==='busy'?'上次修改还在等待同步，这次没有保存。':'记录已变化或无法核对，这次没有确认保存。')
+    return
+  }
+  // Native has consumed or superseded the previous portion undo. The
+  // gesture handler replaces toast.onclick, so retire its control here.
+  const bar=$('toast')
+  if(bar.querySelector('.toast-msg')?.dataset.quickReceipt){
+    clearTimeout(bar._t)
+    bar.classList.remove('on')
+    bar.replaceChildren()
+  }
+  const label=action==='repeat'?'又记了一次 '+m.name:action==='undo'?'已撤销份数更改':'已调整 '+m.name+' 的份数'
+  const receipt=activeQuickReceipt={key:result.receipt,generation:confirmedSaveGeneration,label}
+  const shown=await window.leanNativeSaveResult({kind:'meal',savedLocal:true,id:result.id,code:result.code,cloud:'unconfirmed'})
+  if(activeQuickReceipt!==receipt||shown!==true||receipt.generation!==confirmedSaveGeneration)return
+  const text=result.code==='localPending'?'已存本机 · 待同步':'已存本机 · 同步待核对'
+  setQuickNotice(text)
+  const after=state.meals.find(row=>row.id===result.id)
+  if(after&&action!=='repeat'&&action!=='undo'&&result.code==='localPending'){
+    toast(label+' · '+text,{action:{run:()=>{}}})
+    const undo=$('toast').querySelector('.toast-act')
+    bindQuick(undo,after,'undo',()=>{})
+    $('toast').querySelector('.toast-msg').dataset.quickReceipt=result.receipt
+  }
+}
+function bindQuick(button,m,action,local){
+  if(!button)return
+  const undoLocator=action==='undo'?quickLocator(action,m):null
+  let token=null,locator=null
+  button.onpointerdown=e=>{
+    token=locator=null
+    if(!e.isTrusted||!e.isPrimary||e.button!==0||action==='custom'||!quickCloudArea())return
+    try{
+      const b=button.getBoundingClientRect()
+      if(document.elementFromPoint(e.clientX,e.clientY)?.closest('button')!==button)return
+      locator=quickLocator(action,m)
+      token=window.lean.sync.mealShortcutBegin(locator,[b.x,b.y,b.width,b.height,innerWidth,innerHeight])
+    }catch{token=null}
+  }
+  button.onpointercancel=()=>{token=locator=null}
+  button.onclick=event=>{
+    if(!quickCloudArea())return local(event)
+    event.stopPropagation()
+    if(!event.isTrusted||!button.isConnected||document.hidden)return
+    const armed=token,prior=locator
+    token=locator=null
+    // A native refresh can replace every object within the six seconds.
+    // Only the unique, unchanged projection may use the original gesture.
+    const matches=undoLocator?state.meals.filter(row=>row.id?.toLowerCase?.()===String(m.id).toLowerCase()):null
+    const current=matches?matches.length===1&&quickLocator(action,matches[0])===undoLocator:state.meals.includes(m)
+    if(!fixtureUuid.test(m.id||'')||!current||window.leanCanRedrawFromNative?.()!==true){
+      toast('请先完成当前编辑，或重新打开这条记录。');return
+    }
+    const next=quickLocator(action,m)
+    if(action==='custom'||(!armed&&event.detail===0)){
+      requestFixtureEditor(event,()=>window.lean.sync.openQuickMealForm(next),
+        ()=>toast('这个账本暂时不能编辑。'))
+      return
+    }
+    if(!armed||prior!==next){toast('未确认这次点击，请再点一次。');return}
+    try{
+      const result=window.lean.sync.mealShortcutTap(armed)
+      void showQuickResult(result,action,m).catch(()=>toast('请重新打开核对本次记录。'))
+    }catch{toast('这次修改未确认，请核对记录后再试。')}
+  }
+}
+// Cloud-ledger catalog add (search confirm / favorite one-tap). The
+// renderer only names the food and the typed quantity; native resolves
+// nutrients from the packaged catalogue or the journal, merges same-name
+// rows, queues the ticket and pushes immediately. A generic local
+// push+save here would strand the row outside the outbox forever.
+function catalogLocator(food,qty,meal){
+  if(!food||qty===null||qty===undefined)return null
+  let ref=null
+  if(food.custom){
+    ref=fixtureUuid.test(food.id||'')?{kind:'custom',id:food.id}:{kind:'custom',name:food.n}
+  }else{
+    const index=foods.findIndex(f=>f.n===food.n)
+    if(index<0)return null
+    ref={kind:'builtin',index,name:food.n}
+  }
+  return JSON.stringify({op:'catalogAdd',day:viewDate,meal,qty,food:ref})
+}
+async function showCatalogResult(result,food,onSaved){
+  if(result?.code!=='localPending'&&result?.code!=='localPendingReview'){
+    if(result?.code==='quickFull')return toast('已有 512 条待同步饮食，联网同步后再记。这次没有保存。')
+    if(result?.code==='quickReview')return toast('这条记录正在核对。本次未保存。')
+    return toast('这次添加未确认，请核对记录后再试。')
+  }
+  const receipt=activeQuickReceipt={key:result.receipt,generation:confirmedSaveGeneration,
+    label:'已记录 '+food.n}
+  // Close the add sheet first: native redraw is fenced while a modal is
+  // open, and the row is already durable in the outbox at this point.
+  onSaved?.()
+  const shown=await window.leanNativeSaveResult({kind:'meal',savedLocal:true,id:result.id,code:result.code,cloud:'unconfirmed'})
+  if(activeQuickReceipt!==receipt||shown!==true||receipt.generation!==confirmedSaveGeneration)return
+  const text=result.code==='localPending'?'已存本机 · 待同步':'已存本机 · 同步待核对'
+  setQuickNotice(text)
+}
+function bindCatalogAdd(button,locatorOf,foodOf,local,onSaved,inModal){
+  if(!button)return
+  let token=null,locator=null
+  button.onpointerdown=e=>{
+    token=null
+    if(!e.isTrusted||!e.isPrimary||e.button!==0||!quickCloudArea())return
+    try{
+      const b=button.getBoundingClientRect()
+      if(document.elementFromPoint(e.clientX,e.clientY)?.closest('button')!==button)return
+      locator=locatorOf()
+      if(!locator)return
+      token=window.lean.sync.mealShortcutBegin(locator,[b.x,b.y,b.width,b.height,innerWidth,innerHeight])
+    }catch{token=null}
+  }
+  button.onpointercancel=()=>{token=null}
+  button.onclick=event=>{
+    if(!quickCloudArea())return local(event)
+    event.stopPropagation()
+    if(!event.isTrusted||!button.isConnected||document.hidden)return
+    const armed=token,prior=locator
+    token=null
+    if(!inModal&&window.leanCanRedrawFromNative?.()!==true){
+      toast('请先完成当前编辑，或重新打开这条记录。');return
+    }
+    const next=locatorOf()
+    if(!next){toast('请检查食物的份量，未记入账本');return}
+    if(!armed||prior!==next){toast('未确认这次点击，请再点一次。');return}
+    try{
+      const result=window.lean.sync.catalogMealTap(armed)
+      void showCatalogResult(result,foodOf(),onSaved).catch(()=>toast('请重新打开核对本次记录。'))
+    }catch{toast('这次添加未确认，请核对记录后再试。')}
+  }
+}
+function scaleMealValues(m,scale){
+  for(const key of ['kcal','carbs','fat','protein']){
+    if(!Object.prototype.hasOwnProperty.call(m,key)||!Number.isFinite(m[key]))continue
+    const scaled=m[key]*scale
+    if(Number.isFinite(scaled))m[key]=scaled
+  }
+}
+
+
 function renderChips() {
   const box = $('recentChips')
   box.innerHTML = ''
   const seen = new Set()
   const recent = []
-  for (let i = state.meals.length - 1; i >= 0 && recent.length < 5; i--) {
-    const m = state.meals[i]
+  const meals = visibleMeals()
+  for (let i = meals.length - 1; i >= 0 && recent.length < 5; i--) {
+    const m = meals[i]
     const k = m.name + '|' + (m.grams || m.servings || 0)
     if (seen.has(k)) continue
     seen.add(k)
@@ -387,17 +1023,60 @@ function renderChips() {
     b.className = 'chip'
     b.textContent = amountLabel(m) ? `${m.name} ${amountLabel(m)}` : m.name
     b.title = '再记一次到当前日期'
-    b.onclick = () => {
-      state.meals.push({ ...m, id: uid(), date: viewDate, meal: defaultMeal() })
+    bindQuick(b,m,'repeat',() => {
+      state.meals.push({ ...m, id: uid(), date: viewDate, ts: Date.now(), meal: defaultMeal() })
       save()
       renderToday()
-      toast(`又记了一次 ${m.name}`)
-    }
+    })
     box.appendChild(b)
   }
 }
 
 /* ---------------- 常吃 ---------------- */
+// A private device view of the bound owner's favorites. Hidden keys are never
+// written back into state.favorites or passed to the ordinary saveData path.
+let favoriteView={managed:false,ready:true,hidden:new Set()}
+let protectedFavoriteCatalog=null
+function catalogFavoriteKey(key){
+  if(!protectedFavoriteCatalog){
+    protectedFavoriteCatalog=new Set()
+    for(const item of foods){
+      protectedFavoriteCatalog.add(item.n)
+      for(const alias of item.legacy||[])protectedFavoriteCatalog.add(alias)
+    }
+  }
+  return protectedFavoriteCatalog.has(key)
+}
+function refreshFavoriteProjection(){
+  if(typeof window.lean.favoriteLocalPresentation!=='function')return
+  let view
+  try{view=window.lean.favoriteLocalPresentation()}catch{return} // non-Android/old bridge unaffected
+  if(view?.managed!==true){
+    favoriteView={managed:false,ready:true,hidden:new Set()}
+    return
+  }
+  if(view.ready!==true||!Array.isArray(view.raw)||!Array.isArray(view.hidden)||
+      [...view.raw,...view.hidden].some(key=>typeof key!=='string')){
+    favoriteView={managed:true,ready:false,hidden:new Set()};return
+  }
+  favoriteView={managed:true,ready:true,hidden:new Set(view.hidden)}
+  // Adopt only the protected raw catalogue keys. Other still-local edits stay
+  // in the renderer. Hidden keys stay there too, so Save is never a deletion.
+  const local=state.favorites||[],others=new Set(local.filter(key=>!catalogFavoriteKey(key)))
+  const raw=view.raw.filter(key=>catalogFavoriteKey(key)||others.delete(key))
+  state.favorites=[...raw,...others]
+}
+const visibleFavoriteKey=key=>favoriteView.ready&&!favoriteView.hidden.has(key)
+const protectedFavoriteAction=f=>favoriteView.managed&&!!f&&catalogFavoriteKey(f.n)
+window.leanNativeFavoriteChanged=()=>{
+  refreshFavoriteProjection()
+  renderFavs();renderFavList()
+  if(selectedFood){
+    $('favToggle').textContent=isFav(selectedFood)?'★':'☆'
+    $('favToggle').title=isFav(selectedFood)?'取消常吃':'加入常吃'
+  }
+}
+
 
 // 兼容旧品牌名称，保留历史记录与同名自建食物。
 let foodNames
@@ -410,42 +1089,82 @@ function foodName(name) {
   return foodNames.has(name) && !state.customFoods.some(f => f.n === name) ? foodNames.get(name) : name
 }
 
-function favItem(name) {
-  name = foodName(name)
+// Local-only links keep the legacy wire key stable across a custom food
+// rename. An absent linked ID must never resolve to another same-name food.
+function reconcileFavorites(doc,before,base) {
+  const links=[]
+  const rows=d=>Array.isArray(d?.customFoods)?d.customFoods:[]
+  const keys=Array.isArray(doc.favorites)?doc.favorites:[]
+  const linksIn=d=>Array.isArray(d?._leanFavoriteLinksV1)?d._leanFavoriteLinksV1:[]
+  for(const key of keys) {
+    const refs=[...linksIn(before),...linksIn(doc)].filter(l=>l?.key===key&&typeof l.id==='string'&&l.id)
+    const ids=new Set(refs.map(l=>l.id))
+    if(!ids.size) {
+      for(const d of [before,base,doc]) {
+        if(!d?.favorites?.includes(key)) continue
+        const found=rows(d).filter(f=>f.n===key&&typeof f.id==='string'&&f.id)
+        if(found.length) {for(const f of found) ids.add(f.id);break}
+      }
+    }
+    if(ids.size===1)links.push({key,id:[...ids][0]})
+    else if(ids.size>1)throw Error('常吃关联冲突，请核对食物名称')
+  }
+  if(links.length)doc._leanFavoriteLinksV1=links
+  else delete doc._leanFavoriteLinksV1
+  return doc
+}
+function favItem(key) {
+  const ref=state._leanFavoriteLinksV1?.find(x=>x.key===key)
+  if(ref) {
+    const own=state.customFoods.filter(x=>x.id===ref.id)
+    return own.length===1?{...own[0],custom:true}:null
+  }
+  const name=foodName(key)
   const own = state.customFoods.find(f => f.n === name)
   return own ? { ...own, custom: true } : foods.find(f => f.n === name) || null
 }
-
-function isFav(name) {
-  return (state.favorites || []).some(n => foodName(n) === foodName(name))
+function favKeys(f) {
+  return (state.favorites || []).filter(key=>{
+    if(!visibleFavoriteKey(key))return false
+    const item=favItem(key)
+    return item&&(f.custom ? item.custom&&item.id===f.id : !item.custom&&item.n===foodName(f.n))
+  })
 }
-
-function toggleFav(name) {
-  if (!Array.isArray(state.favorites)) state.favorites = []
-  const i = state.favorites.findIndex(n => foodName(n) === foodName(name))
-  if (i >= 0) state.favorites = state.favorites.filter(n => foodName(n) !== foodName(name))
-  else state.favorites.push(name)
+function isFav(f) {return favKeys(f).length>0}
+function toggleFav(f,event) {
+  if(!event?.isTrusted||!f)return
+  if(protectedFavoriteAction(f))return toast('请在食物详情用原生星标管理常吃。')
+  if(!favoriteView.ready)return toast('本机常吃需核对。')
+  const keys=favKeys(f)
+  if(keys.length) {
+    for(const k of keys)markRemoval(event,'favorites',k)
+    state.favorites=state.favorites.filter(k=>!keys.includes(k))
+  } else {
+    if(state.favorites.includes(f.n))return toast('该名称已关联另一项常吃，请先核对名称')
+    state.favorites.push(f.n)
+    if(f.custom&&f.id)state._leanFavoriteLinksV1=[...(state._leanFavoriteLinksV1||[]),{key:f.n,id:f.id}]
+  }
+  reconcileFavorites(state)
   save()
   renderFavs()
   renderFavList()
-  toast(i >= 0 ? `已取消常吃 ${name}` : `已加入常吃 ${name}`)
 }
 
 function addFavQuick(name) {
+  if(!visibleFavoriteKey(name))return
   const f = favItem(name)
   if (!f) { toast(`${name} 已经不在食物库里了`); return }
   const qty = f.custom || f.per ? 1 : (f.g || 100)
-  addFoodEntry(f, qty, defaultMeal())
+  if (!addFoodEntry(f, qty, defaultMeal())) return
   renderToday()
   renderStats()
-  toast(`已加 ${name}${f.custom ? ' 1份' : f.per ? ` 1${f.u || '份'}` : ` ${qty}g`}`)
 }
 
 function renderFavs() {
   const box = $('favChips')
   if (!box) return
   box.innerHTML = ''
-  const favs = (state.favorites || []).filter((n) => favItem(n)).slice(0, 10)
+  const favs = (state.favorites || []).filter((n) => visibleFavoriteKey(n)&&favItem(n)).slice(0, 10)
   if (!favs.length) {
     box.style.display = 'none'
     return
@@ -455,9 +1174,13 @@ function renderFavs() {
     const f = favItem(n)
     const b = document.createElement('button')
     b.className = 'chip fav'
-    b.textContent = n + (f.custom ? ' · 1份' : f.per ? ` · 1${f.u || '份'}` : ` · ${f.g || 100}g`)
+    b.textContent = f.n + (f.custom ? ' · 1份' : f.per ? ` · 1${f.u || '份'}` : ` · ${f.g || 100}g`)
     b.title = '一键记一笔'
-    b.onclick = () => addFavQuick(n)
+    bindCatalogAdd(b,
+      ()=>{const item=favItem(n);return item?catalogLocator(item,item.custom||item.per?1:(item.g||100),defaultMeal()):null},
+      ()=>favItem(n)||f,
+      ()=>addFavQuick(n),
+      ()=>{renderStats()})
     box.appendChild(b)
   }
 }
@@ -466,7 +1189,12 @@ function renderFavList() {
   const box = $('favList')
   if (!box) return
   box.innerHTML = ''
-  const favs = (state.favorites || []).map((n) => ({ n, f: favItem(n) })).filter((x) => x.f)
+  if(!favoriteView.ready){
+    $('favCount').textContent='待核对'
+    box.innerHTML='<div class="empty">本机常吃需核对。原记录未改动。</div>'
+    return
+  }
+  const favs = (state.favorites || []).filter(visibleFavoriteKey).map((n) => ({ n, f: favItem(n) })).filter((x) => x.f)
   $('favCount').textContent = `${favs.length} 个`
   if (!favs.length) {
     box.innerHTML = '<div class="empty">在食物详情页点 ☆ 就能加到这里，之后在饮食页一键记录。</div>'
@@ -476,8 +1204,18 @@ function renderFavList() {
     const row = document.createElement('div')
     row.className = 'food-row'
     const meta = f.custom ? `${f.k} kcal · 每份` : f.per ? `${f.k} kcal · 每${f.u || '份'}` : `${f.k} kcal · /100g`
-    row.innerHTML = `<span class="fn">${escapeHtml(n)}</span><span class="fm">${meta}</span><button class="del" title="移出常吃">×</button>`
-    row.querySelector('.del').onclick = () => toggleFav(n)
+    row.innerHTML = `<span class="fn">${escapeHtml(f.n)}</span><span class="fm">${meta}</span><button class="del" title="移出常吃">×</button>`
+    const action=row.querySelector('.del')
+    if(protectedFavoriteAction(f)){
+      action.textContent='管理'
+      action.title='打开食物详情的原生星标'
+      action.setAttribute('aria-label','管理常吃：'+f.n)
+      action.onclick=event=>{
+        if(!event.isTrusted)return
+        if(!nativeFavoriteHeaderEnabled)return toast('常吃仍保存在本机。原生星标可用后可取消。')
+        openModal();selectFood(f,event)
+      }
+    }else action.onclick=event=>toggleFav(f,event)
     box.appendChild(row)
   }
 }
@@ -669,6 +1407,10 @@ document.addEventListener('keydown', event => {
 
 function renderMealList(list) {
   const box = $('mealList')
+  // null is the native guest area. A failed status lookup must not silently
+  // turn a cloud deletion into a guest-only edit.
+  let cloudDeletes
+  try{cloudDeletes=window.lean.sync.mealDeletionStatus()}catch{cloudDeletes=undefined}
   $('mealHead').style.display = list.length ? '' : 'none'
   box.innerHTML = ''
   const sumBox = $('mealSum')
@@ -714,7 +1456,7 @@ function renderMealList(list) {
         <span class="num">${fmt(m.kcal)}</span>
         <span class="num c">${round1(m.carbs || 0)}</span>
         <span class="num f">${round1(m.fat || 0)}</span>
-        <span class="num p">${round1(m.protein)}</span>
+        <span class="num p">${Number.isFinite(m.protein)?round1(m.protein):'—'}</span>
         <button class="del" title="删除整条">×</button>`
       const shotEl = row.querySelector('.shot')
       if (m.photo) {
@@ -722,7 +1464,13 @@ function renderMealList(list) {
         shotEl.onclick = (ev) => { ev.stopPropagation(); openLightbox(m.photo) }
         attachShotIcon(shotEl, m.photo)
       } else shotEl.remove()
-      row.querySelector('.name').onclick = () => openEdit(m)
+      if(fixtureUuid.test(m.id||''))row.querySelector('.name').dataset.quickMeal=m.id.toLowerCase()
+      row.querySelector('.name').onclick = event => {
+        if(row.querySelector('.quick-notice')?.dataset.phase==='review')return window.leanOpenQuickReview(event,m)
+        if(row.querySelector('.quick-notice')&&row.querySelector('.quick-notice').dataset.phase!=='pending')return toast('请先核对这条记录的同步状态。')
+        if(!fixtureEditorsEnabled('meal')||!fixtureUuid.test(m.id||''))return openEdit(m)
+        requestFixtureEditor(event,()=>window.lean.sync.openFixtureMealEditor(m.date,m.id),()=>openEdit(m))
+      }
       const qtyEl = row.querySelector('.qty-step')
       const toggle = row.querySelector('.qty-toggle')
       const options = row.querySelector('.qty-options')
@@ -735,18 +1483,41 @@ function renderMealList(list) {
           options.scrollIntoView({ block: 'nearest' })
         }
       }
-      qtyEl.onclick = () => m.servings > 0 ? editServings(m) : openEdit(m)
+      if(m.servings>0)bindQuick(qtyEl,m,'custom',()=>editServings(m))
+      else qtyEl.onclick=event=>{
+        if(!quickCloudArea())return openEdit(m)
+        if(!fixtureUuid.test(m.id||''))return toast('请先核对原记录。')
+        requestFixtureEditor(event,()=>window.lean.sync.openFixtureMealEditor(m.date,m.id),
+          ()=>toast('这个账本暂时不能编辑。'))
+      }
       const minusEl = row.querySelector('.minus-one')
-      if (minusEl) minusEl.onclick = (ev) => { ev.stopPropagation(); stepServings(m, -1) }
+      bindQuick(minusEl,m,'minus',ev=>{ev.stopPropagation();stepServings(m, -1)})
       const plusEl = row.querySelector('.plus-one')
-      if (plusEl) plusEl.onclick = (ev) => { ev.stopPropagation(); stepServings(m, 1) }
+      bindQuick(plusEl,m,'plus',ev=>{ev.stopPropagation();stepServings(m, 1)})
       const x2El = row.querySelector('.times-two')
-      if (x2El) x2El.onclick = (ev) => { ev.stopPropagation(); stepServings(m, 0, 2) }
+      bindQuick(x2El,m,'double',ev=>{ev.stopPropagation();stepServings(m, 0, 2)})
       const d2El = row.querySelector('.div-two')
-      if (d2El) d2El.onclick = (ev) => { ev.stopPropagation(); stepServings(m, 0, 0.5) }
-      row.querySelector('.del').onclick = () => {
+      bindQuick(d2El,m,'half',ev=>{ev.stopPropagation();stepServings(m, 0, 0.5)})
+      const del=row.querySelector('.del')
+      del.onclick = event => {
+        if(!event?.isTrusted)return
+        if(cloudDeletes!==null){
+          if(!cloudDeletes||!fixtureUuid.test(m.id||'')||!canUseForegroundOffer()){
+            toast('请先完成编辑或核对云端账本，记录未删除。');return
+          }
+          // Hide the row and its calories at tap time; native confirms
+          // via mealDeletionStatus, or the optimistic entry rolls back.
+          beginOptimisticMealDeletion(m)
+          requestFixtureEditor(event,()=>window.lean.sync.openMealDeletion(m.date,m.id),null,null,code=>{
+            if(code==='editorOpened')return
+            if(rollbackOptimisticMealDeletion(m.id)&&code==='busy')
+              toast('已有编辑窗口，请先完成或取消。')
+          })
+          return
+        }
+        if(!markRemoval(event,'meals',m.id))return
         const backup = state.meals.slice()
-        state.meals = state.meals.filter((x) => x.id !== m.id)
+        state.meals = state.meals.filter((x) => x !== m)
         dropPhoto(m.photo)
         save()
         renderToday()
@@ -755,7 +1526,7 @@ function renderMealList(list) {
           action: {
             run: () => {
               keepPhoto(m.photo)
-              state.meals = backup
+              if(!state.meals.some(x=>x===m||m.id!=null&&x.id===m.id)) state.meals.splice(backup.indexOf(m),0,m)
               save()
               renderToday()
               renderStats()
@@ -767,6 +1538,15 @@ function renderMealList(list) {
     }
     box.appendChild(group)
   }
+  window.leanRefreshQuickStatus()
+}
+
+function scopedCloudRecord(kind) {
+  if(window.leanUseFixtureRecordEditors?.(kind)===true)return true
+  try{
+    const info=window.lean.sync?.cloudAreaInfo?.()
+    return info?.ledgerMode==='cloud'||info?.cloud===true&&info?.ready===true
+  }catch{return false}
 }
 
 function renderExerciseList(date) {
@@ -792,9 +1572,36 @@ function renderExerciseList(date) {
       exShot.onclick = () => openLightbox(e.photo)
       attachShotIcon(exShot, e.photo)
     } else exShot.remove()
-    row.querySelector('.del').onclick = () => {
+    const nativeExercise=scopedCloudRecord('exercise')
+    if(nativeExercise&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(e.id)){
+      const editButton=document.createElement('button')
+      editButton.type='button';editButton.title='编辑运动';editButton.textContent='编辑'
+      editButton.onclick=event=>{
+        if(event.isTrusted)void window.lean.sync.openFixtureRecordEditor('exercise',date,'edit:'+e.id)
+          .catch(()=>toast('运动编辑未打开，请重试。'))
+      }
+      row.insertBefore(editButton,row.querySelector('.del'))
+    }
+    row.querySelector('.del').onclick = async event => {
+      if(scopedCloudRecord('exercise')){
+        if(!event.isTrusted||typeof window.lean.sync.deleteExercise!=='function')return
+        if(!fixtureUuid.test(e.id||'')){toast('这条记录没有可核对的编号，未删除。');return}
+        const button=row.querySelector('.del')
+        button.disabled=true
+        try{
+          const result=await window.lean.sync.deleteExercise(date,e.id)
+          if(result.code==='localCanceled'||result.code==='localPending'){
+            state.exercises=state.exercises.filter(x=>x.id!==e.id)
+            // Keep the private photo; a held deletion or previous backup can still refer to it.
+            renderToday();renderStats()
+          }else toast('这条运动没有确认删除，请重试。')
+        }catch(_){toast('这条运动没有确认删除，请重试。')}
+        finally{button.disabled=false}
+        return
+      }
+      if(!markRemoval(event,'exercises',e.id))return
       const backup = state.exercises.slice()
-      state.exercises = state.exercises.filter((x) => x.id !== e.id)
+      state.exercises = state.exercises.filter((x) => x !== e)
       dropPhoto(e.photo)
       save()
       renderToday()
@@ -803,7 +1610,7 @@ function renderExerciseList(date) {
         action: {
           run: () => {
             keepPhoto(e.photo)
-            state.exercises = backup
+            if(!state.exercises.some(x=>x===e||e.id!=null&&x.id===e.id)) state.exercises.splice(backup.indexOf(e),0,e)
             save()
             renderToday()
             renderStats()
@@ -813,6 +1620,27 @@ function renderExerciseList(date) {
     }
     box.appendChild(row)
   }
+}
+
+window.leanRefreshFixtureExerciseList=()=>{
+  if($('exerciseList'))renderExerciseList(viewDate)
+}
+
+// null means the guest editor still owns the operation. In a cloud area,
+// a legacy row with no stable ID must not be guessed by date or name.
+async function deleteScopedCloudRecord(event,table,label,id){
+  const kind=table==='weights'?'weight':'customFood'
+  if(!scopedCloudRecord(kind))return null
+  if(!event?.isTrusted)return false
+  if(!fixtureUuid.test(id||'')){toast('这条记录没有可核对的编号，未删除。');return false}
+  try{
+    const result=await window.lean.sync.deleteRecord(table,label,id)
+    if(result.code==='localCanceled'||result.code==='localPending'){
+      state[table]=state[table].filter(row=>row.id!==id)
+      return true
+    }
+  }catch{}
+  toast('这条记录没有确认删除，请重试。');return false
 }
 
 /* ---------------- weight ---------------- */
@@ -860,12 +1688,14 @@ function fmtPostTime(ts) {
 
 /** 最近记录用的短日期：今天 / 昨天 / 10月27日 */
 function fmtDate(ts) {
-  const d = new Date(ts)
-  const t = new Date()
-  if (d.toDateString() === t.toDateString()) return '今天'
-  const y = new Date(t.getTime() - 86400000)
-  if (d.toDateString() === y.toDateString()) return '昨天'
-  return `${d.getMonth() + 1}月${d.getDate()}日`
+  if (!Number.isFinite(ts) || ts <= 0) return '时间未知'
+  const offset = 8 * 3600000
+  const d = new Date(ts + offset)
+  if (!Number.isFinite(d.getTime())) return '时间未知'
+  const days = Math.floor((Date.now() + offset) / 86400000) - Math.floor((ts + offset) / 86400000)
+  if (days === 0) return '今天'
+  if (days === 1) return '昨天'
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`
 }
 
 function latestKg() {
@@ -873,12 +1703,46 @@ function latestKg() {
   return asc.length ? asc[asc.length - 1].kg : null
 }
 
+// Writing text starts in the Native form. The old WebView composer is
+// explicitly local and still accepts mixed text/pictures or pictures alone.
+function refreshFixtureFeedEntry(){
+  const on=fixtureRecordEnabled('feedText'), primary=$('newPost'), local=$('newPostLocal')
+  local.hidden=!on
+  primary.textContent=on?'＋ 写文字':'＋ 发一条'
+  const empty=$('feedEmptyNew'), hint=$('feedEmptyHint')
+  if(empty)empty.textContent=on?'写第一条动态':'记录第一条动态'
+  if(hint)hint.textContent=on?'写下今天的感受。照片可用上方「本机图文」。':'写下今天的感受，或留一张照片。'
+}
+window.leanRefreshFixtureFeedEntry=refreshFixtureFeedEntry
+function canBeginFeed(event){
+  return event?.isTrusted&&!document.hidden&&$('view-feed').classList.contains('active')&&
+    !$('postModal').classList.contains('on')
+}
+function beginLocalPost(event){
+  if(!canBeginFeed(event)||fixtureEditorOpening)return
+  openPost()
+}
+function beginFeedPost(event){
+  if(!canBeginFeed(event))return
+  if(!fixtureRecordEnabled('feedText')){beginLocalPost(event);return}
+  const day=todayKey()
+  const activeHere=()=>!document.hidden&&$('view-feed').classList.contains('active')&&
+    !$('postModal').classList.contains('on')&&todayKey()===day
+  requestFixtureEditor(event,()=>{
+    if(!activeHere()||!fixtureRecordEnabled('feedText'))return {code:'disabled'}
+    // Navigation only. Native derives the timestamp and final intent itself.
+    return window.lean.sync.openFixtureRecordEditor('feedText',day,null)
+  },()=>{if(activeHere())openPost()})
+}
+
 function renderFeed() {
+  refreshFixtureFeedEntry()
   const box = $('feedList')
   const list = state.feed || []
   if (!list.length) {
-    box.innerHTML = '<div class="feed-empty"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2h-9l-5 3v-3q-2 0-2-2V6q0-2 2-2Z M7 9h10M7 13h6"/></svg><h2>还没有动态</h2><p>写下今天的感受，或留一张照片。</p><button class="ghost-btn">记录第一条动态</button></div>'
-    box.querySelector('button').onclick = () => $('newPost').click()
+    box.innerHTML = '<div class="feed-empty"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2h-9l-5 3v-3q-2 0-2-2V6q0-2 2-2Z M7 9h10M7 13h6"/></svg><h2>还没有动态</h2><p id="feedEmptyHint">写下今天的感受，或留一张照片。</p><button class="ghost-btn" type="button" id="feedEmptyNew">记录第一条动态</button></div>'
+    $('feedEmptyNew').onclick=beginFeedPost
+    refreshFixtureFeedEntry()
     return
   }
   box.innerHTML = ''
@@ -891,8 +1755,9 @@ function renderFeed() {
       ${p.img ? '<img class="feed-img" alt="">' : ''}`
     const pic = el.querySelector('.feed-img')
     if (pic) showFeedImage(pic, p.img)
-    el.querySelector('.del').onclick = () => {
-      state.feed = state.feed.filter((x) => x.id !== p.id)
+    el.querySelector('.del').onclick = event => {
+      if(!markRemoval(event,'feed',p.id))return
+      state.feed = state.feed.filter((x) => x !== p)
       dropPhoto(p.img)
       save()
       renderFeed()
@@ -953,6 +1818,7 @@ function renderWeight() {
     ? labelOf(displayed.date) + (previous ? ` · 比上次 ${change > 0 ? '+' : ''}${fmtKg(change)} kg` : '')
     : '还没有体重记录'
   $('saveWeight').textContent = rec ? '更新' : '记录'
+  renderFixtureWeightHint()
 
   // 近期变化速度：近 30 天 / 近 90 天
   const ws = all
@@ -1016,9 +1882,13 @@ function renderWeightHistory() {
         delta === null ? '' : delta > 0 ? `+${fmtKg(delta)}` : fmtKg(delta)}</span>
       <button class="del" title="删除这条">×</button>`
     const delBtn = row.querySelector('.del')
-    if (delBtn) delBtn.onclick = () => {
+    if (delBtn) delBtn.onclick = async event => {
+      const scoped=await deleteScopedCloudRecord(event,'weights',w.date,w.id)
+      if(scoped!==null){if(scoped){renderWeight();renderStats();renderToday();renderSettings()}return}
+      if(!markRemoval(event,'weights',w.date,w.id))return
+      removedWeights.set(w.date,w.id)
       const backup = state.weights.slice()
-      state.weights = state.weights.filter((x) => x.date !== w.date)
+      state.weights = state.weights.filter((x) => x !== w)
       save()
       renderWeight()
       renderStats()
@@ -1027,7 +1897,7 @@ function renderWeightHistory() {
       toast(`已删除 ${labelOf(w.date)} 的体重`, {
         action: {
           run: () => {
-            state.weights = backup
+            if(!state.weights.some(x=>x.date===w.date)) state.weights.splice(backup.indexOf(w),0,w)
             save()
             renderWeight()
             renderStats()
@@ -1059,6 +1929,7 @@ function budgetStatus(date, intake, budget) {
 }
 
 function renderStats() {
+  refreshMealDeletions()
   const today = parseDay(todayKey())
   const span = statsPeriod === 'week' ? 7 : statsPeriod === 'month' ? 30 : Math.max(1, Math.round((today - parseDay(`${today.getFullYear()}-01-01`)) / 864e5) + 1)
   const days = []
@@ -1455,10 +2326,40 @@ function calSvg(days, values) {
 
 /* ---------------- settings ---------------- */
 
+let myHeightNeedsReview=false
+function observeMyArchivedHeight(loaded){myHeightNeedsReview=loaded?.profile?.height===DEFAULT_DATA.profile.height}
+function renderMyMeasurements(){
+  const h=state.profile?.height, unit=state.profile?.heightUnit
+  const known=Number.isFinite(h)&&h>=50&&h<=300&&h!==DEFAULT_DATA.profile.height&&(unit==null||unit==='cm')
+  const ambiguous=h===DEFAULT_DATA.profile.height&&myHeightNeedsReview
+  const dates=new Map(), today=todayKey()
+  for(const row of state.weights){
+    if(typeof row?.date!=='string'||!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(row.date)||
+       row.date>today||dayKeyOf(parseDay(row.date))!==row.date||
+       !Number.isFinite(row.kg)||row.kg<20||row.kg>400||(row.unit!=null&&row.unit!=='kg'))continue
+    if(!dates.has(row.date))dates.set(row.date,row.kg)
+    else if(dates.get(row.date)!==row.kg)dates.set(row.date,null)
+  }
+  const day=[...dates.keys()].sort().pop(),kg=dates.get(day)
+  const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2,useGrouping:false})
+  $('myHeight').textContent=known?number.format(h)+' cm':ambiguous?'未确认':'未填写'
+  $('myHeight').classList.toggle('is-recorded',known)
+  $('myHeightNote').hidden=!ambiguous
+  $('myWeight').textContent=kg!=null?number.format(kg)+' kg':day?'待核对':'未填写'
+  $('myWeight').classList.toggle('is-recorded',kg!=null)
+  const time=$('myWeightDate')
+  time.hidden=time.parentElement.hidden=!day
+  time.textContent=day||''
+  if(day)time.dateTime=day
+  else time.removeAttribute('datetime')
+}
+
 function renderSettings() {
+  renderMyMeasurements()
   const p = state.profile
   $('sSex').value = p.sex
   $('sAge').value = window.leanBirthday.render(p)
+  refreshBudgetAgeEntry()
   $('sHeight').value = p.height
   $('sActivity').value = String(p.activity)
   window.leanPicker?.refresh()
@@ -1466,7 +2367,7 @@ function renderSettings() {
   $('bmrOut').textContent = `${fmt(bmr())} kcal`
   $('tdeeOut').textContent = `${fmt(tdee())} kcal`
   $('allowOut').textContent = `${fmt(allowanceBase())} kcal`
-  $('tdeeNote').textContent = `${fmtKg(bodyWeight())} kg · ${p.sex === 'male' ? '男' : '女'} ${p.age} 岁`
+  $('tdeeNote').textContent = `${fmtKg(bodyWeight())} kg · ${p.sex === 'male' ? '男' : '女'} ${window.leanBirthday.age(p)} 岁`
 
   $('sTdee').value = tdee()
   $('sDeficit').value = p.deficit
@@ -1488,6 +2389,61 @@ function renderSettings() {
   renderFeed()
 }
 
+// Catalog actions only open the verified fixture's own editor. The original
+// browser form is still the single local editor for unsupported data/choices.
+const catalogKind={
+  customFood:{rows:()=>state.customFoods,open:openCustomFood},
+  customExercise:{rows:()=>state.customExercises,open:openCustomEx}
+}
+let catalogReturn=null
+document.addEventListener('visibilitychange',()=>{if(document.hidden)catalogReturn=null})
+const catalogVisible=()=>!document.hidden&&$('view-settings').classList.contains('active')&&
+  $('view-settings').dataset.settingsSection==='catalog'
+const catalogModalOpen=()=>['cfModal','ceModal'].some(id=>$(id).classList.contains('on'))
+function stableCatalogRow(entry,id){
+  if(typeof id!=='string'||!fixtureUuid.test(id))return null
+  const rows=entry.rows(), found=rows.filter(row=>row.id===id)
+  if(found.length!==1)return null
+  const candidate=found[0],name=String(candidate.n||'').trim().normalize('NFC')
+  if(!name||rows.filter(row=>String(row.n||'').trim().normalize('NFC')===name).length!==1)return null
+  // Existing pictures stay on their original local editing path.
+  return candidate.photo ? null : candidate
+}
+function beginCatalogEditor(event,kind,row){
+  const entry=catalogKind[kind],date=viewDate,id=row?.id??null
+  if(!event?.isTrusted||!catalogVisible()||catalogModalOpen())return
+  if(!fixtureRecordEnabled(kind)||row&&stableCatalogRow(entry,id)!==row){
+    catalogReturn=null;entry.open(row);return
+  }
+  // Do not send a guessed date, a label, or any edited field across the bridge.
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+     Number.isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date){
+    toast('日期需要重新选择。本机记录未改动。');return
+  }
+  const choice={kind,date,id,row}
+  const sameRoute=()=>catalogVisible()&&!catalogModalOpen()&&date===viewDate
+  requestFixtureEditor(event,()=>{
+    catalogReturn=null
+    if(!sameRoute()||!fixtureRecordEnabled(kind)||row&&stableCatalogRow(entry,id)!==row)
+      return {code:'disabled'}
+    return window.lean.sync.openFixtureRecordEditor(kind,date,id)
+  },()=>{
+    if(sameRoute()&&(!row||entry.rows().includes(row)))entry.open(row)
+  },()=>{if(sameRoute())catalogReturn=choice})
+}
+// A controlled Native dialog may offer "use the local form" instead of
+// saving. This continuation only opens that same form; it cannot write.
+window.leanRestoreLegacyCatalogEditor=(kind,date,id)=>{
+  const choice=catalogReturn
+  if(!choice||choice.kind!==kind||choice.date!==date||choice.id!==id)return false
+  catalogReturn=null
+  const entry=catalogKind[kind]
+  if(!fixtureRecordEnabled(kind)||!catalogVisible()||catalogModalOpen()||viewDate!==date||
+    (choice.row&&stableCatalogRow(entry,id)!==choice.row))return false
+  entry.open(choice.row)
+  return true
+}
+
 function renderCustomFoods() {
   const box = $('customList')
   $('customCount').textContent = `${state.customFoods.length} 个`
@@ -1501,22 +2457,24 @@ function renderCustomFoods() {
     row.className = 'food-row editable'
     row.title = '点击编辑'
     row.innerHTML = `<span class="fn">${f.photo ? '<img class="shot">' : ''}${escapeHtml(f.n)}</span>
-      <span class="fm">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p}</span>
+      <span class="fm">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p ?? 0}</span>
       <button class="del" title="删除">×</button>`
     if (f.photo) {
       const im = row.querySelector('img.shot')
       attachShotIcon(im, f.photo)
       im.onclick = (e) => { e.stopPropagation(); openLightbox(f.photo) }
     }
-    row.querySelector('.del').onclick = (e) => {
+    row.querySelector('.del').onclick = async e => {
       e.stopPropagation()
+      const scoped=await deleteScopedCloudRecord(e,'customFoods',f.n,f.id)
+      if(scoped!==null){if(scoped){renderCustomFoods();renderFavs();renderFavList()}return}
+      if(!markRemoval(e,'customFoods',f.id))return
       dropPhoto(f.photo)
-      state.customFoods = state.customFoods.filter((x) => x.id !== f.id)
+      state.customFoods = state.customFoods.filter((x) => x !== f)
       save()
       renderCustomFoods()
-      toast(`已删除 ${f.n}`)
     }
-    row.onclick = () => openCustomFood(f)
+    row.onclick = event => beginCatalogEditor(event,'customFood',f)
     box.appendChild(row)
   }
 }
@@ -1558,6 +2516,17 @@ function fillMacros(kcal) {
   return { c: r1(idealCarb * f), f: r1(idealFat * f), p: r1(idealProtein * f) }
 }
 
+function numericField(id, blank = NaN) {
+  const field = $(id)
+  if (field.validity?.badInput) return NaN
+  const value = field.value.trim()
+  return value === '' ? blank : Number(value)
+}
+
+function validAmount(value) {
+  return Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER
+}
+
 function cfRaw(id) {
   const v = $(id).value.trim()
   if (v === '') return null
@@ -1579,6 +2548,9 @@ function cfMacros() {
   if (c === null && orig) c = cfOrigin('cfC', orig.c)
   if (f === null && orig) f = cfOrigin('cfF', orig.f)
   if (p === null && orig) p = cfOrigin('cfP', orig.p)
+  // A name, photo or gram edit must not normalize an existing recipe.
+  if (orig && kRaw === orig.k && c === (orig.c ?? 0) && f === (orig.f ?? 0) && p === (orig.p ?? 0))
+    return { kcal: kRaw, c, f, p, auto: false, unchanged: true }
   const sum = 4 * (c || 0) + 9 * (f || 0) + 4 * (p || 0)
   const auto = c === null && f === null && p === null
   if (auto) {
@@ -1607,27 +2579,27 @@ function updateCfHint() {
 }
 
 function saveCustomFood() {
+  if (editingCustomFood && !state.customFoods.includes(editingCustomFood)) return toast('原模板已变化，请重新打开')
   const n = $('cfName').value.trim()
   const k = Number($('cfK').value)
   if (!n) return toast('先填名称')
   if (!Number.isFinite(k) || k < 0 || $('cfK').value === '') return toast('热量要填数字')
+  if (!validAmount(k) || !['cfC', 'cfF', 'cfP'].every(id => validAmount(numericField(id, 0))))
+    return toast('热量和营养素请填写非负数字')
   const m = cfMacros()
+  if (![m.c, m.f, m.p].every(validAmount)) return toast('请检查营养素数值')
   const prev = editingCustomFood || null
-  const data = {
-    id: prev ? prev.id : uid(),
-    n,
-    k: m.kcal,
-    c: m.c,
-    f: m.f,
-    p: m.p,
-    // 自建食物按「份」记：默认一份 = 录入时的克重，改克重也不影响已记过的餐
-    g: Math.max(1, Math.round(Number($('cfGrams').value) || 0)) || (prev && prev.g ? prev.g : 100),
-    uses: prev ? prev.uses || 0 : 0,
-    // 带张图存着，以后能对着看这个食物长什么样
-    photo: draftPhotos[0] || ''
-  }
+  const grams = numericField('cfGrams', prev?.g || 100)
+  if (!validAmount(grams) || grams <= 0) return toast('每份克重应大于 0')
+  if(state._leanFavoriteLinksV1?.some(x=>x.key===n&&x.id!==prev?.id))return toast('这个名称已关联其他常吃食物，请换个名称')
+  if(prev && state.customFoods.some(f=>f!==prev&&f.n===n))return toast('自建食物里已有这个名称')
+  reconcileFavorites(state)
+  const data = prev ? { ...prev, n } : { id: uid(), n, uses: 0 }
+  if (!m.unchanged) Object.assign(data, { k: m.kcal, c: m.c, f: m.f, p: m.p })
+  if (!prev || ($('cfGrams').value.trim() && grams !== prev.g)) data.g = Math.max(1, Math.round(grams))
+  if (!prev || draftPhotos[0] || prev.photo) data.photo = draftPhotos[0] || ''
   if (editingCustomFood) {
-    const i = state.customFoods.findIndex((x) => x.id === editingCustomFood.id)
+    const i = state.customFoods.indexOf(editingCustomFood)
     if (i >= 0) state.customFoods[i] = data
   } else {
     const dup = state.customFoods.find((x) => x.n === n)
@@ -1639,20 +2611,32 @@ function saveCustomFood() {
   resetPhotos('cf')
   $('cfModal').classList.remove('on')
   renderCustomFoods()
-  toast(editingCustomFood ? '已更新' : `已添加 ${n}`)
+  renderFavs();renderFavList()
   editingCustomFood = null
 }
 
-function deleteCustomFood() {
+async function deleteCustomFood(event) {
+  if (editingCustomFood && !state.customFoods.includes(editingCustomFood)) return toast('原模板已变化，请重新打开')
   if (!editingCustomFood) return
+  const current=editingCustomFood
+  const scoped=await deleteScopedCloudRecord(event,'customFoods',current.n,current.id)
+  if(scoped!==null){
+    if(scoped&&editingCustomFood===current){
+      $('cfModal').classList.remove('on');editingCustomFood=null
+      renderCustomFoods();renderFavs();renderFavList()
+    }
+    return
+  }
+  if(editingCustomFood!==current)return
+  if(!state.customFoods.includes(current))return toast('原模板已变化，请重新打开')
+  if(!markRemoval(event,'customFoods',current.id))return
   const n = editingCustomFood.n
-  state.customFoods = state.customFoods.filter((x) => x.id !== editingCustomFood.id)
+  state.customFoods = state.customFoods.filter((x) => x !== editingCustomFood)
   dropPhoto(editingCustomFood.photo)
   save()
   $('cfModal').classList.remove('on')
   renderCustomFoods()
   editingCustomFood = null
-  toast(`已删除 ${n}`)
 }
 
 function renderCustomExercises() {
@@ -1672,12 +2656,12 @@ function renderCustomExercises() {
       <button class="del" title="删除">×</button>`
     row.querySelector('.del').onclick = (ev) => {
       ev.stopPropagation()
-      state.customExercises = state.customExercises.filter((x) => x.id !== e.id)
+      if(!markRemoval(ev,'customExercises',e.id))return
+      state.customExercises = state.customExercises.filter((x) => x !== e)
       save()
       renderCustomExercises()
-      toast(`已删除 ${e.n}`)
     }
-    row.onclick = () => openCustomEx(e)
+    row.onclick = event => beginCatalogEditor(event,'customExercise',e)
     box.appendChild(row)
   }
 }
@@ -1703,29 +2687,36 @@ function openCustomEx(item) {
 }
 
 function saveCustomExDef() {
+  if (editingCustomEx && !state.customExercises.includes(editingCustomEx)) return toast('原模板已变化，请重新打开')
   const n = $('ceName').value.trim()
   if (!n) return toast('先填运动名称')
   const unitMode = $('ceMode').querySelector('button.on').dataset.mode === 'unit'
   const prev = editingCustomEx || null
-  const keepId = (extra) => ({ id: prev ? prev.id : uid(), n, ...extra })
+  const keepId = (extra) => {
+    const data = prev ? { ...prev, n } : { id: uid(), n }
+    if (unitMode) delete data.kcalPerHour
+    else { delete data.per; delete data.kcalPer; delete data.unit }
+    return Object.assign(data, extra)
+  }
   let data
   if (unitMode) {
-    const per = Math.max(1, Number($('cePer').value) || 10)
+    const per = numericField('cePer')
+    if (!validAmount(per) || per <= 0) return toast('每份数量应大于 0')
     const kcalPerRaw = $('ceKcalPer').value.trim()
     const unit = ($('ceUnit').value || '').trim() || '次'
     // 编辑时把「消耗」清空 = 不改原来那次换算，保留旧值而不是报错
     const kcalPer = kcalPerRaw === '' && prev && isUnitEx(prev) ? prev.kcalPer : Number(kcalPerRaw)
-    if (!Number.isFinite(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
+    if ($('ceKcalPer').validity?.badInput || !validAmount(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
     data = keepId({ per, kcalPer, unit })
   } else {
     const perHourRaw = $('ceKcalH').value.trim()
     const keptHour = prev && !isUnitEx(prev) ? prev.kcalPerHour : NaN
     const perHour = perHourRaw === '' ? keptHour : Number(perHourRaw)
-    if (!Number.isFinite(perHour) || perHour <= 0) return toast('填一下每小时消耗')
-    data = keepId({ kcalPerHour: Math.round(perHour) })
+    if ($('ceKcalH').validity?.badInput || !validAmount(perHour) || Math.round(perHour) <= 0) return toast('请填写每小时消耗，四舍五入后应大于 0')
+    data = keepId({ kcalPerHour: perHour === keptHour ? keptHour : Math.round(perHour) })
   }
   if (editingCustomEx) {
-    const i = state.customExercises.findIndex((x) => x.id === editingCustomEx.id)
+    const i = state.customExercises.indexOf(editingCustomEx)
     if (i >= 0) state.customExercises[i] = data
   } else {
     const dup = state.customExercises.find((x) => x.n === n)
@@ -1735,19 +2726,19 @@ function saveCustomExDef() {
   save()
   $('ceModal').classList.remove('on')
   renderCustomExercises()
-  toast(editingCustomEx ? '已更新' : `已添加 ${n}`)
   editingCustomEx = null
 }
 
-function deleteCustomEx() {
+function deleteCustomEx(event) {
+  if (editingCustomEx && !state.customExercises.includes(editingCustomEx)) return toast('原模板已变化，请重新打开')
   if (!editingCustomEx) return
+  if(!markRemoval(event,'customExercises',editingCustomEx.id))return
   const n = editingCustomEx.n
-  state.customExercises = state.customExercises.filter((x) => x.id !== editingCustomEx.id)
+  state.customExercises = state.customExercises.filter((x) => x !== editingCustomEx)
   save()
   $('ceModal').classList.remove('on')
   renderCustomExercises()
   editingCustomEx = null
-  toast(`已删除 ${n}`)
 }
 
 /* ---------------- food modal ---------------- */
@@ -1787,7 +2778,7 @@ const DRAFT_FIELDS = ['mName', 'mKcal', 'mCarbs', 'mFat', 'mProtein']
 
 /** 把搜索词和手填表单当前内容存成草稿（只存内存，不写数据文件） */
 function saveDraft() {
-  if (editingId) return // 编辑已有记录时不存草稿，避免下次新建时串味
+  if (editingMeal != null) return // 编辑已有记录时不存草稿，避免下次新建时串味
   const d = {
     q: $('foodSearch').value || '',
     tab: (document.querySelector('#modal .tabs button.on') || {}).dataset ? document.querySelector('#modal .tabs button.on').dataset.tab : 'search',
@@ -1824,7 +2815,7 @@ function restoreDraft() {
 
 function openModal() {
   selectedFood = null
-  editingId = null
+  editingMeal = null
   $('saveManual').textContent = '记下来'
   $('modal').classList.add('on')
   $('paneSearch').style.display = ''
@@ -1848,7 +2839,7 @@ function openModal() {
 
 function openEdit(m) {
   openModal()
-  editingId = m.id
+  editingMeal = m
   document.querySelectorAll('#modal .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'manual'))
   $('paneSearch').style.display = 'none'
   $('paneManual').style.display = ''
@@ -1865,6 +2856,7 @@ function openEdit(m) {
   $('mCarbs').dataset.origin = String(m.carbs || 0)
   $('mFat').dataset.origin = String(m.fat || 0)
   $('mProtein').dataset.origin = String(m.protein || 0)
+  for (const id of ['mKcal','mCarbs','mFat','mProtein']) $(id).dataset.shown = $(id).value
   $('saveManual').textContent = '保存修改'
 }
 
@@ -1903,9 +2895,11 @@ function closeModal() {
   // 下次打开就是从零开始，而不是半截搜索词还挂在那。
   // 只有「填了一半没选东西就关掉」才恢复草稿。
   const inDetail = selectedFood && $('paneDetail').style.display !== 'none'
-  if (editingId || inDetail) clearDraft()
-  else saveDraft()
-  editingId = null
+  if (editingMeal == null) {
+    if (inDetail) clearDraft()
+    else saveDraft()
+  }
+  editingMeal = null
   selectedFood = null
   $('modal').classList.remove('on')
 }
@@ -1913,8 +2907,9 @@ function closeModal() {
 /** 最近吃过的食物名字 → 最近一次吃的时间。记录越久越有用，避免每次都重新搜 */
 function recentFoodMap() {
   const map = new Map()
-  for (const m of state.meals) {
-    const t = m.ts || 0
+  for (const m of visibleMeals()) {
+    // Old hand-entered meals have a ledger date but no creation time.
+    const t = Number.isFinite(m.ts) && m.ts > 0 ? m.ts : Date.parse(m.date + 'T00:00:00+08:00') || 0
     const key = foodName(m.name)
     const old = map.get(key)
     if (old === undefined || t > old) map.set(key, t)
@@ -1954,7 +2949,7 @@ function renderRecentStrip() {
     chip.className = 'recent-chip'
     chip.textContent = r.name
     chip.title = `上次记录：${fmtDate(r.t)}`
-    chip.onclick = () => selectFood(r.f)
+    chip.onclick = event => selectFood(r.f,event)
     wrap.appendChild(chip)
   }
   box.appendChild(wrap)
@@ -2021,10 +3016,10 @@ function renderResults(q, limit = 50) {
       : f.per
         ? (f.g > 0 ? `· 1${f.u || '份'}≈${f.g}g` : `· 1${f.u || '份'}`)
         : (f.u && f.u !== 'g' && f.g ? `· 1${f.u}≈${f.g}g` : '/ 100g')
-    const tags = `${f.level ? `<span class="badge eatenb">${escapeHtml(f.level)}</span>` : ""}${f.custom ? '<span class="badge mineb">我的</span>' : ''}${isFav(f.n) ? '<span class="badge favb">常吃</span>' : ''}${!f.custom && hit(f) ? '<span class="badge eatenb">吃过</span>' : ''}`
+    const tags = `${f.level ? `<span class="badge eatenb">${escapeHtml(f.level)}</span>` : ""}${f.custom ? '<span class="badge mineb">我的</span>' : ''}${isFav(f) ? '<span class="badge favb">常吃</span>' : ''}${!f.custom && hit(f) ? '<span class="badge eatenb">吃过</span>' : ''}`
     row.innerHTML = `<span>${escapeHtml(f.n)}${tags}</span>
-      <span class="r-k">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p} ${per}</span>`
-    row.onclick = () => selectFood(f)
+      <span class="r-k">${f.k} kcal · 碳 ${f.c || 0} · 脂 ${f.f || 0} · 蛋 ${f.p ?? 0} ${per}</span>`
+    row.onclick = event => selectFood(f,event)
     box.appendChild(row)
   }
   if (total > list.length) {
@@ -2042,29 +3037,127 @@ function renderResults(q, limit = 50) {
   }
 }
 
-function selectFood(f) {
+// Geometry only. The Native implementation independently resolves the bundled
+// item and displays its own title. This lane has no action/selection grant.
+let nativeFavoriteHeaderEnabled=false,nativeFavoriteIndex=-1,nativeFavoriteLayoutSerial=0
+let nativeFavoriteQueued=false,nativeFavoriteLast='',nativeFavoriteMounted=-1,nativeFavoriteMountedRect=''
+const hideWebFavoriteSlot=on=>$('favoriteNativeSlot').toggleAttribute('data-native-mounted',on)
+function nativeFavoriteRegion(){
+  const slot=$('favoriteNativeSlot'),v=window.visualViewport
+  if(!nativeFavoriteHeaderEnabled||nativeFavoriteIndex<0||document.hidden||!v||
+     Math.abs(v.scale-1)>.01||Math.abs(v.offsetTop)>.5||Math.abs(v.offsetLeft)>.5||
+     !$('modal').classList.contains('on')||$('paneDetail').style.display==='none')return null
+  const r=slot.getBoundingClientRect(), clip=slot.parentElement.getBoundingClientRect()
+  if(r.width<140||r.height<44||r.x<0||r.y<0||r.right>v.width+.01||r.bottom>v.height+.01||
+     r.left<clip.left||r.right>clip.right||r.top<clip.top||r.bottom>clip.bottom)return null
+  for(const x of [r.x+4,r.x+r.width-4]){
+    const hit=document.elementFromPoint(x,r.y+r.height/2)
+    if(!hit||!slot.contains(hit))return null
+  }
+  return [r.x,r.y,r.width,r.height,v.width,v.height]
+}
+function scheduleNativeFavoriteLayout(){
+  if(nativeFavoriteQueued||(!nativeFavoriteHeaderEnabled&&!nativeFavoriteLast))return
+  nativeFavoriteQueued=true
+  requestAnimationFrame(()=>{
+    nativeFavoriteQueued=false
+    const region=nativeFavoriteRegion(),index=region?nativeFavoriteIndex:-1
+    const fingerprint=region?JSON.stringify([index,...region]):'closed'
+    if(fingerprint===nativeFavoriteLast)return
+    nativeFavoriteLast=fingerprint
+    const serial=++nativeFavoriteLayoutSerial
+    if(!region) {nativeFavoriteMounted=-1;nativeFavoriteMountedRect='';hideWebFavoriteSlot(false)}
+    const request=window.lean.sync.favoriteHeaderLayout
+    if(typeof request!=='function')return
+    request(serial,index,region,!!region&&document.activeElement===$('favToggle')).then(shown=>{
+      if(serial!==nativeFavoriteLayoutSerial)return
+      const here=nativeFavoriteRegion()
+      const same=!!here&&JSON.stringify([index,...here])===fingerprint
+      nativeFavoriteMounted=shown===true&&index===nativeFavoriteIndex&&same?serial:-1
+      nativeFavoriteMountedRect=nativeFavoriteMounted>=0?fingerprint:''
+      if(shown===true&&!same){nativeFavoriteLast='';scheduleNativeFavoriteLayout()}
+      hideWebFavoriteSlot(nativeFavoriteMounted>=0)
+    }).catch(()=>{if(serial===nativeFavoriteLayoutSerial){nativeFavoriteMounted=-1;nativeFavoriteMountedRect='';hideWebFavoriteSlot(false)}})
+  })
+}
+window.leanSetNativeFavoriteHeader=available=>{
+  nativeFavoriteHeaderEnabled=available===true
+  window.leanNativeFavoriteChanged?.()
+  scheduleNativeFavoriteLayout()
+}
+window.leanNativeFavoriteLayoutGuard=(serial,index)=>{
+  if(nativeFavoriteMounted!==serial||nativeFavoriteIndex!==index)return false
+  const here=nativeFavoriteRegion()
+  return !!here&&JSON.stringify([index,...here])===nativeFavoriteMountedRect
+}
+window.leanNativeFavoriteLayoutLost=()=>{
+  const wasFocused=document.activeElement===document.body
+  const wasMounted=nativeFavoriteMounted>=0
+  nativeFavoriteMounted=-1;nativeFavoriteMountedRect=''
+  hideWebFavoriteSlot(false)
+  if(wasMounted&&wasFocused&&nativeFavoriteRegion())$('favToggle').focus({preventScroll:true})
+  nativeFavoriteLast=''
+  scheduleNativeFavoriteLayout()
+}
+function setNativeFavoriteItem(food,event){
+  nativeFavoriteIndex=-1
+  if(event?.isTrusted&&food&&!food.custom){
+    const hits=foods.flatMap((row,i)=>row.n===food.n?[i]:[])
+    if(hits.length===1)nativeFavoriteIndex=hits[0]
+  }
+  hideWebFavoriteSlot(false)
+  scheduleNativeFavoriteLayout()
+  // One bounded follow-up even when reduced motion suppresses transition events.
+  const selected=nativeFavoriteIndex
+  if(selected>=0)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(nativeFavoriteIndex===selected&&$('modal').classList.contains('on'))scheduleNativeFavoriteLayout()
+  }))
+}
+function bindNativeFavoriteLayout(){
+  const slot=$('favoriteNativeSlot'),modal=$('modal'),detail=$('paneDetail')
+  // The old web control remains the active target until a fully visible
+  // native row successfully mounts. No CSS/geometry decides authority.
+  const observe=new MutationObserver(scheduleNativeFavoriteLayout)
+  observe.observe(modal,{attributes:true,attributeFilter:['class']})
+  observe.observe(detail,{attributes:true,attributeFilter:['style']})
+  // Settings may open the sheet and select its item in the same user action.
+  // Its opening transform can cover the slot at the first frame without a size change.
+  // Retry geometry after the real sheet settles; each retry uses the live item/page.
+  for(const type of ['transitionend','transitioncancel','animationend'])
+    modal.addEventListener(type,event=>{
+      if(event.target===modal||event.target===modal.firstElementChild)scheduleNativeFavoriteLayout()
+    })
+  new ResizeObserver(scheduleNativeFavoriteLayout).observe(slot)
+  slot.parentElement.addEventListener('scroll',scheduleNativeFavoriteLayout,{passive:true})
+  window.visualViewport?.addEventListener('resize',scheduleNativeFavoriteLayout,{passive:true})
+  window.visualViewport?.addEventListener('scroll',scheduleNativeFavoriteLayout,{passive:true})
+  document.addEventListener('visibilitychange',scheduleNativeFavoriteLayout)
+}
+
+function selectFood(f,event) {
   selectedFood = f
   $('paneSearch').style.display = 'none'
   $('paneDetail').style.display = ''
   $('dName').textContent = f.n
-  $('favToggle').textContent = isFav(f.n) ? '★' : '☆'
-  $('favToggle').title = isFav(f.n) ? '取消常吃' : '加入常吃'
+  setNativeFavoriteItem(f,event)
+  $('favToggle').textContent = isFav(f) ? '★' : '☆'
+  $('favToggle').title = isFav(f) ? '取消常吃' : '加入常吃'
 
   if (f.custom) {
     const gramNote = f.g > 0 ? `（1 份 ≈ ${f.g} g）` : ''
-    $('dPer').textContent = `我的食物 · 每份${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').textContent = `我的食物 · 每份${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
     $('dUnit').textContent = '份'
     $('dGrams').step = '0.01'
     $('dGrams').value = 1
   } else if (f.per) {
     const gramNote = f.g > 0 ? `（约 ${f.g} g）` : ''
-    $('dPer').innerHTML = `每 1${f.u || '份'}${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').innerHTML = `每 1${f.u || '份'}${gramNote}：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
       + (f.src ? `<i class="srcline">${escapeHtml(f.src)}</i>` : '')
     $('dUnit').textContent = f.u || '份'
     $('dGrams').step = '0.01'
     $('dGrams').value = 1
   } else {
-    $('dPer').innerHTML = `每 100g：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p} g`
+    $('dPer').innerHTML = `每 100g：${f.k} kcal，碳水 ${f.c || 0} g，脂肪 ${f.f || 0} g，蛋白质 ${f.p ?? 0} g`
       + (f.src ? `<i class="srcline">${escapeHtml(f.src)}</i>` : '')
     $('dUnit').textContent = 'g'
     $('dGrams').step = '1'
@@ -2102,7 +3195,7 @@ function updateDetailCalc() {
   $('dKcal').textContent = fmt(selectedFood.k * ratio)
   $('dCarbs').textContent = `${round1((selectedFood.c || 0) * ratio)} g`
   $('dFat').textContent = `${round1((selectedFood.f || 0) * ratio)} g`
-  $('dProtein').textContent = `${round1(selectedFood.p * ratio)} g`
+  $('dProtein').textContent = `${round1((selectedFood.p ?? 0) * ratio)} g`
 }
 
 function foodRatio(f, qty) {
@@ -2124,26 +3217,39 @@ function addFoodEntry(f, qty, meal) {
   const perUnit = f.custom || f.per
   const newServings = perUnit ? qty : 0
   const newGrams = gramsOf(f, qty)
+  const nutrients = {
+    kcal: f.k * ratio, carbs: (f.c ?? 0) * ratio, fat: (f.f ?? 0) * ratio, protein: (f.p ?? 0) * ratio
+  }
+  if (qty <= 0 || ![qty, newGrams, ...Object.values(nutrients)].every(validAmount)) {
+    toast('请检查食物的份量和营养素，未记入账本')
+    return false
+  }
 
   // 同一天、同一餐、同名、同计量方式 → 合并成一条，份数/克数累加。
   // 不同计量方式（一份 vs 100g）不合并，避免 ×2份 和 200g 混在一起算错。
-  const same = state.meals.find(
+  // Merge only into a visible row: merging into a pending-delete row would
+  // bury the new serving inside a hidden record that is about to vanish.
+  const same = visibleMeals().find(
     (m) =>
       m.date === viewDate &&
       m.meal === entryMeal &&
       m.name === f.n &&
-      (m.servings > 0) === (newServings > 0)
+      (newServings > 0 ? m.servings > 0 : !(m.servings > 0) && m.grams > 0)
   )
   if (same) {
-    if (same.servings > 0) same.servings = round2(same.servings + newServings)
-    if (same.grams > 0 && newGrams > 0) same.grams = same.grams + newGrams
-    same.kcal += f.k * ratio
-    same.carbs = (same.carbs || 0) + (f.c || 0) * ratio
-    same.fat = (same.fat || 0) + (f.f || 0) * ratio
-    same.protein = same.protein + f.p * ratio
-    same.ts = Date.now()
-    save()
-    return
+    const totals = {}
+    for (const [key, value] of Object.entries(nutrients)) {
+      totals[key] = (same[key] ?? 0) + value
+    }
+    if (same.servings > 0) totals.servings = round2(same.servings + newServings)
+    if (same.grams > 0 && newGrams > 0) totals.grams = same.grams + newGrams
+    if (!Object.values(totals).every(validAmount)) {
+      toast('合并后的份量或营养素无效，请核对原记录')
+      return false
+    }
+    Object.assign(same, totals, { ts: Date.now() })
+    save(true)
+    return true
   }
 
   state.meals.push({
@@ -2155,12 +3261,10 @@ function addFoodEntry(f, qty, meal) {
     grams: newGrams,
     servings: newServings,
     unit: f.custom ? '份' : f.per ? f.u || '份' : '',
-    kcal: f.k * ratio,
-    carbs: (f.c || 0) * ratio,
-    fat: (f.f || 0) * ratio,
-    protein: f.p * ratio
+    ...nutrients
   })
-  save()
+  save(true)
+  return true
 }
 
 /**
@@ -2209,17 +3313,14 @@ function stepServings(m, delta, mult) {
     ? Math.round(base * mult * 100) / 100
     : round2(base + delta)
   if (next <= 0) return
-  const before = {
-    servings: m.servings, grams: m.grams, kcal: m.kcal,
-    carbs: m.carbs, fat: m.fat, protein: m.protein
-  }
+  const quantityKeys=['servings','grams','kcal','carbs','fat','protein']
+  const before={}
+  for(const key of quantityKeys)if(Object.prototype.hasOwnProperty.call(m,key))before[key]=m[key]
   const k = next / base
   m.servings = next
   if (m.grams > 0) m.grams = Math.max(1, Math.round(m.grams * k))
-  m.kcal = m.kcal * k
-  m.carbs = (m.carbs || 0) * k
-  m.fat = (m.fat || 0) * k
-  m.protein = m.protein * k
+  scaleMealValues(m,k)
+  const after = quantityKeys.map(key => m[key])
   save()
   renderToday()
   renderStats()
@@ -2234,7 +3335,11 @@ function stepServings(m, delta, mult) {
     {
       action: {
         run: () => {
-          Object.assign(m, before)
+          // A sync refresh may have replaced the row object during the toast.
+          const current = state.meals.includes(m) ? m : m.id && state.meals.find(row => row.id === m.id)
+          if (!current || quantityKeys.some((key,i) => current[key] !== after[i])) return
+          for (const key of quantityKeys) if (!Object.prototype.hasOwnProperty.call(before,key)) delete current[key]
+          Object.assign(current, before)
           save()
           renderToday()
           renderStats()
@@ -2264,14 +3369,10 @@ function editServings(m) {
       const k = next / m.servings
       m.servings = next
       if (m.grams > 0) m.grams = Math.max(1, Math.round(m.grams * k))
-      m.kcal = m.kcal * k
-      m.carbs = (m.carbs || 0) * k
-      m.fat = (m.fat || 0) * k
-      m.protein = m.protein * k
+      scaleMealValues(m,k)
       save()
       renderToday()
       renderStats()
-      toast(`「${m.name}」已改成 ×${m.servings}份`)
       return true
     }
   })
@@ -2286,14 +3387,13 @@ function confirmAdd() {
     $('dGrams').scrollIntoView({block:'nearest'})
     return
   }
-  addFoodEntry(food, q)
+  if (!addFoodEntry(food, q)) return
   // 已经记下来了，搜索词就不该再留着；只有「没选就关掉」才恢复
   $('foodSearch').value = ''
   clearDraft()
   closeModal()
   renderToday()
   renderStats()
-  toast(`已记录 ${food.n}`)
 }
 
 function rememberFood(name, kcal, carbs, fat, protein) {
@@ -2357,7 +3457,7 @@ function closeExModal() {
 
 function allExercises() {
   const custom = state.customExercises.map((e) => ({ ...e, custom: true, met: null }))
-  const builtin = exerciseLib.map((e) => ({ ...e, custom: false }))
+  const builtin = exerciseLib.map((e,index) => ({ ...e, custom: false, builtinLocator: 'builtin:'+index }))
   return [...custom, ...builtin]
 }
 
@@ -2391,7 +3491,13 @@ function renderExResults(q) {
       : `${fmt(kcalPerHour(e))} kcal / 小时`
     row.innerHTML = `<span>${escapeHtml(e.n)}</span>
       <span class="r-k">${right}</span>`
-    row.onclick = () => selectEx(e)
+    row.onclick = event => {
+      if(!fixtureRecordEnabled('exercise'))return selectEx(e)
+      // The index identifies a row in the native packaged catalogue, not a write grant.
+      const locator=e.custom?(fixtureUuid.test(e.id||'')&&!exerciseDraftPresent()?e.id:null):e.builtinLocator
+      if(!locator)return selectEx(e)
+      openFixtureRecord(event,'exercise',viewDate,locator,()=>selectEx(e),closeExModal)
+    }
     box.appendChild(row)
   }
 }
@@ -2430,13 +3536,22 @@ function selectEx(item) {
 function updateExCalc(resetKcal) {
   if (!selectedEx) return
   const unitMode = isUnitEx(selectedEx)
-  const amount = Math.max(1, Number($('eDur').value) || (unitMode ? selectedEx.per : 60))
+  const amount = numericField('eDur')
+  if (!validAmount(amount) || amount <= 0) {
+    if (resetKcal) $('eKcal').value = ''
+    $('eCredit').textContent = $('ePerHour').textContent = '—'
+    return
+  }
   if (resetKcal) {
     $('eKcal').value = unitMode
       ? Math.round((selectedEx.kcalPer / selectedEx.per) * amount)
       : Math.round((kcalPerHour(selectedEx) * amount) / 60)
   }
-  const kcal = Math.max(0, Number($('eKcal').value) || 0)
+  const kcal = numericField('eKcal')
+  if (!validAmount(kcal)) {
+    $('eCredit').textContent = $('ePerHour').textContent = '—'
+    return
+  }
   $('eCredit').textContent = creditText(viewDate, kcal, true)
   $('ePerHour').textContent = unitMode
     ? `${round1(kcal / amount)} kcal`
@@ -2446,8 +3561,10 @@ function updateExCalc(resetKcal) {
 function confirmEx() {
   if (!selectedEx) return
   const unitMode = isUnitEx(selectedEx)
-  const amount = Math.max(1, Number($('eDur').value) || (unitMode ? selectedEx.per : 60))
-  const kcal = Math.max(0, Number($('eKcal').value) || 0)
+  const amount = numericField('eDur')
+  if (!validAmount(amount) || amount <= 0) return toast(unitMode ? '完成数量应大于 0' : '运动时长应大于 0')
+  const kcal = numericField('eKcal')
+  if (!validAmount(kcal)) return toast('消耗请填写非负数字')
   const rec = { id: uid(), date: viewDate, name: selectedEx.n, kcal, photo: draftPhotos[0] || '' }
   if (unitMode) {
     rec.qty = amount
@@ -2461,7 +3578,6 @@ function confirmEx() {
   closeExModal()
   renderToday()
   renderStats()
-  toast(`已记录 ${rec.name}`)
 }
 
 function rememberExercise(name, kcalPerHour) {
@@ -2479,39 +3595,91 @@ function rememberExercise(name, kcalPerHour) {
 function rememberUnitExercise(name, per, kcalPer, unit) {
   const clean = name.trim()
   if (!clean) return
-  const item = { id: uid(), n: clean, per, kcalPer, unit }
+  const fields = { n: clean, per, kcalPer, unit }
   const existing = state.customExercises.find((e) => e.n === clean)
-  if (existing) Object.assign(existing, item)
-  else state.customExercises.push(item)
+  if (existing) {
+    Object.assign(existing, fields)
+    delete existing.kcalPerHour
+  } else state.customExercises.push({ id: uid(), ...fields })
 }
 
 /* ---------------- bindings ---------------- */
 
-function activateView(name) {
+let settingsTrail=[]
+function renderSettingsPath(path,focusId=''){
+  settingsTrail=path.slice()
+  const root=$('view-settings'), section=path[path.length-1], parent=path[path.length-2]
+  if(section!=='conflicts')window.leanScopedDeleteReviewInvalidate?.()
+  const trigger=root.querySelector('[data-settings-open="'+section+'"]')
+  if(section!=='catalog')catalogReturn=null
+  root.dataset.settingsSection=section==='menu'?'':section
+  $('settingsMenu').hidden=section!=='menu'
+  root.querySelectorAll('[data-settings-panel]').forEach(panel=>{panel.hidden=panel.dataset.settingsPanel!==section})
+  document.querySelector('main').scrollTop=0
+  const back=parent==='account'?'账号登录':parent==='menu'?'设置':'我的'
+  $('settingsBack').setAttribute('aria-label',parent==='menu'?'返回设置菜单':'返回'+back)
+  $('settingsBackLabel').textContent=back
+  $('settingsSubTitle').textContent=trigger?.querySelector('strong')?.textContent||'设置'
+  if(focusId) {
+    const target=$(focusId)
+    ;(target&&!target.hidden?target:$('settingsSubTitle')).focus({preventScroll:true})
+  }
+}
+window.leanPreviewOpenConflict=source=>{
+  if(source==='my'&&$('view-my').classList.contains('active')){
+    activateView('settings',['conflicts'],'settingsSubTitle')
+  }else if(source==='account'&&$('view-settings').classList.contains('active')&&settingsTrail[settingsTrail.length-1]==='account'){
+    renderSettingsPath([...settingsTrail,'conflicts'],'settingsSubTitle')
+  }
+}
+window.leanSettingsBack=()=>{
+  if(!$('view-settings').classList.contains('active')||!settingsTrail.length)return false
+  const prior=settingsTrail[settingsTrail.length-1], up=settingsTrail.slice(0,-1)
+  if(!up.length){
+    activateView('my')
+    const target=$(prior==='account'?'myOpenAccount':prior==='conflicts'?'myConflictLink':'myOpenSettings')
+    ;(target.hidden?$('myOpenAccount'):target).focus({preventScroll:true})
+  }else if(up[up.length-1]==='menu'){
+    renderSettingsPath(up)
+    $('settingsMenu').querySelector('[data-settings-open="'+prior+'"]')?.focus({preventScroll:true})
+  }else renderSettingsPath(up,'syncConflictLink')
+  return true
+}
+
+function activateView(name,settingsPath=['menu'],focusId='') {
+  if(name!=='settings')catalogReturn=null
   document.querySelector('main').scrollTop = 0
+  if(name!=='settings')window.leanScopedDeleteReviewInvalidate?.()
   if (name !== 'weight' && !$('goalForm').hidden) editWeightGoal(false)
-  closeModal()
-  closeExModal()
-  document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name))
-  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`))
-  if (name === 'feed') renderFeed()
-  if (name === 'stats') renderStats()
-  if (name === 'weight') renderWeight()
-  if (name === 'settings') renderSettings()
+  if ($('modal').classList.contains('on')) closeModal()
+  if ($('exModal').classList.contains('on')) closeExModal()
+  $('journalSaveRail').hidden=name!=='today'
+  $('journalDateRail').hidden=name!=='today'
+  document.querySelectorAll('.nav button').forEach((b)=>{
+    const active=b.dataset.view===(name==='settings'?'my':name)
+    b.classList.toggle('active',active)
+    if(active)b.setAttribute('aria-current','page')
+    else b.removeAttribute('aria-current')
+  })
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name))
+  // The active native receipt can replace state while Today is hidden.
+  if(name==='today')renderToday()
+  if(name==='feed')renderFeed()
+  if(name==='stats')renderStats()
+  if(name==='weight')renderWeight()
+  if(name==='my')renderMyMeasurements()
+  if(name==='settings'){renderSettingsPath(settingsPath,focusId);renderSettings()}
 }
 
 function bind() {
-  const groupButtons = document.querySelectorAll('.settings-nav button')
-  const groups = document.querySelectorAll('.settings-group')
-  groupButtons.forEach(button => {
-    button.onclick = () => {
-      groupButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)))
-      groups.forEach((group, i) => { group.hidden = i !== Number(button.dataset.group) })
-    }
+  bindNativeFavoriteLayout()
+  $('myOpenSettings').onclick=()=>activateView('settings',['menu'],'settingsSubTitle')
+  $('myOpenAccount').onclick=()=>activateView('settings',['account'],'settingsSubTitle')
+  $('settingsMenu').querySelectorAll('[data-settings-open]').forEach(button=>{
+    button.onclick=()=>renderSettingsPath(['menu',button.dataset.settingsOpen],'settingsSubTitle')
   })
-  document.querySelectorAll('.nav button').forEach((btn) => {
-    btn.onclick = () => activateView(btn.dataset.view)
-  })
+  $('settingsBack').onclick=()=>window.leanSettingsBack()
+  document.querySelectorAll('.nav button').forEach(btn=>{btn.onclick=()=>activateView(btn.dataset.view)})
 
   document.querySelectorAll('#statPeriod button').forEach((btn) => {
     btn.onclick = () => {
@@ -2665,7 +3833,14 @@ function bind() {
   $('dpToday').onclick = () => pickDate(todayKey())
   $('datePop').onclick = (e) => e.stopPropagation()
   document.addEventListener('click', () => closePop())
-  $('saveBtn').onclick = () => saveNow(false)
+  $('saveBtn').onclick = () => {
+    // A blank placeholder is display-only: an unedited tap must not seed the
+    // disk and turn a legitimate first cloud restore into an occupied ledger.
+    if(openedWithoutDiskLedger&&confirmedSaveGeneration===0&&!removals.length){
+      return
+    }
+    saveNow(false)
+  }
   $('saveText').onclick = () => { if ($('saveText').classList.contains('err')) saveNow(false) }
 
   // food modal
@@ -2684,13 +3859,19 @@ function bind() {
   })
 
   document.querySelectorAll('#modal .tabs button').forEach((btn) => {
-    btn.onclick = () => {
+    const legacyTab = () => {
       document.querySelectorAll('#modal .tabs button').forEach((b) => b.classList.remove('on'))
       btn.classList.add('on')
       const tab = btn.dataset.tab
       $('paneSearch').style.display = tab === 'search' ? '' : 'none'
       $('paneManual').style.display = tab === 'manual' ? '' : 'none'
       $('paneDetail').style.display = 'none'
+    }
+    btn.onclick = event => {
+      if(btn.dataset.tab!=='manual'||!fixtureEditorsEnabled('meal'))return legacyTab()
+      requestFixtureEditor(event,()=>window.lean.sync.openFixtureMealEditor(viewDate,null),legacyTab,()=>{
+        if($('modal').classList.contains('on'))closeModal()
+      })
     }
   })
 
@@ -2707,7 +3888,11 @@ function bind() {
     if (el) el.addEventListener('input', saveDraft)
   }
   $('dGrams').oninput = updateDetailCalc
-  $('confirmAdd').onclick = confirmAdd
+  bindCatalogAdd($('confirmAdd'),
+    ()=>selectedFood?catalogLocator(selectedFood,foodEntryQuantity(selectedFood),mealValue($('dMeal'))):null,
+    ()=>selectedFood,
+    ()=>confirmAdd(),
+    ()=>{$('foodSearch').value='';clearDraft();document.activeElement?.blur?.();closeModal();renderStats()},true)
   $('editGoal').onclick = () => editWeightGoal(true)
   $('cancelGoal').onclick = () => editWeightGoal(false)
   $('goalForm').onkeydown = (event) => {
@@ -2721,13 +3906,13 @@ function bind() {
     state.profile.deficit = $('planDeficit').valueAsNumber
     editWeightGoal(false)
     renderWeightGoal()
-    afterProfileChange()
+    afterProfileChange(event.isTrusted)
   }
-  $('favToggle').onclick = () => {
-    if (!selectedFood) return
-    toggleFav(selectedFood.n)
-    $('favToggle').textContent = isFav(selectedFood.n) ? '★' : '☆'
-    $('favToggle').title = isFav(selectedFood.n) ? '取消常吃' : '加入常吃'
+  $('favToggle').onclick = event => {
+    if (!selectedFood || nativeFavoriteMounted>=0) return
+    toggleFav(selectedFood,event)
+    $('favToggle').textContent = isFav(selectedFood) ? '★' : '☆'
+    $('favToggle').title = isFav(selectedFood) ? '取消常吃' : '加入常吃'
     renderResults($('foodSearch').value || '')
   }
   $('backToSearch').onclick = () => {
@@ -2742,14 +3927,16 @@ function bind() {
 
   $('saveManual').onclick = () => {
     const name = $('mName').value.trim()
-    const kcal = Number($('mKcal').value)
-    if (!name || !Number.isFinite(kcal) || kcal <= 0) return toast('名称和热量都要填')
+    const field = $('mKcal')
+    const kcal = editingMeal && field.value === field.dataset.shown ? Number(field.dataset.origin) : Number(field.value)
+    if (!name || $('mKcal').value.trim() === '' || !validAmount(kcal) || kcal < 0) return toast('名称和热量都要填')
     // 修改已有记录时，留空的营养素输入框保留原值，不写成 0
-    const edited = editingId ? state.meals.find((x) => x.id === editingId) : null
-    const pick = (id, fallback) => {
-      const raw = $(id).value.trim()
-      return raw === '' ? fallback : (Number(raw) || 0)
-    }
+    const edited = state.meals.includes(editingMeal) ? editingMeal : null
+    if (editingMeal != null && !edited) return toast('原记录已变化，请重新打开')
+    // The editor displays rounded numbers. A rename or photo change must
+    // not round the stored energy, nutrient values or rescale the quantity.
+    const pick = (id, fallback) => edited && $(id).value === $(id).dataset.shown
+      ? fallback ?? 0 : numericField(id, fallback ?? 0)
     const origin = (id, fallback) => {
       const v = Number($(id).dataset.origin)
       return Number.isFinite(v) ? v : fallback
@@ -2757,21 +3944,26 @@ function bind() {
     const carbs = pick('mCarbs', edited ? origin('mCarbs', edited.carbs) : 0)
     const fat = pick('mFat', edited ? origin('mFat', edited.fat) : 0)
     const protein = pick('mProtein', edited ? origin('mProtein', edited.protein) : 0)
+    if (![carbs, fat, protein].every(validAmount)) return toast('碳水、脂肪和蛋白质请填写非负数字')
     const meal = mealValue($('mMeal'))
 
     if (edited) {
       const prevKcal = origin('mKcal', edited.kcal)
-      if (edited.servings > 0 && prevKcal > 0) {
-        edited.servings = Math.max(0.01, round2(edited.servings * kcal / prevKcal))
+      const scaled = {}
+      if (edited.servings > 0 && prevKcal > 0 && kcal > 0 && kcal !== prevKcal)
+        scaled.servings = Math.max(0.01, round2(edited.servings * kcal / prevKcal))
+      if (edited.grams > 0 && prevKcal > 0 && kcal > 0 && kcal !== prevKcal)
+        scaled.grams = Math.max(1, Math.round((edited.grams * kcal) / prevKcal))
+      if (!Object.values(scaled).every(validAmount)) return toast('换算后的份量过大，请检查热量')
+      Object.assign(edited, scaled, { name, kcal, meal })
+      // A blank or unchanged field is not an explicit zero in a sparse row.
+      for (const [id, key, value] of [['mCarbs','carbs',carbs], ['mFat','fat',fat], ['mProtein','protein',protein]]) {
+        if ($(id).value.trim() && $(id).value !== $(id).dataset.shown) edited[key] = value
       }
-      if (edited.grams > 0 && prevKcal > 0) {
-        edited.grams = Math.max(1, Math.round((edited.grams * kcal) / prevKcal))
-      }
-      Object.assign(edited, { name, kcal, carbs, fat, protein, meal, photo: draftPhotos[0] || '' })
+      if (draftPhotos[0] || edited.photo) edited.photo = draftPhotos[0] || ''
       cleanupRemovedOriginals()
-      toast('已保存修改')
     } else {
-      state.meals.push({ id: uid(), date: viewDate, meal, name, grams: 0, servings: 0, kcal, carbs, fat, protein, photo: draftPhotos[0] || '' })
+      state.meals.push({ id: uid(), date: viewDate, ts: Date.now(), meal, name, grams: 0, servings: 0, kcal, carbs, fat, protein, photo: draftPhotos[0] || '' })
       // 记成功就清掉草稿，下次开弹窗是干净的。
       // 注意顺序：必须先清空输入框再 closeModal()，否则 closeModal 里的
       // saveDraft() 会把还没清空的表单又存回草稿，出现「记完内容还在」。
@@ -2779,13 +3971,13 @@ function bind() {
       for (const id of DRAFT_FIELDS) $(id).value = ''
       resetPhotos('m')
       rememberFood(name, kcal, carbs, fat, protein)
-      toast(`已记录 ${name}`)
     }
-    editingId = null
-    save()
+    save(true)
     closeModal()
-    renderToday()
-    renderStats()
+    Promise.resolve().then(() => {
+      renderToday()
+      if ($('view-stats').classList.contains('active')) renderStats()
+    })
   }
 
   // exercise modal
@@ -2794,7 +3986,7 @@ function bind() {
   dismissOnBackdrop($('exModal'), closeExModal)
 
   document.querySelectorAll('#exModal .tabs button').forEach((btn) => {
-    btn.onclick = () => {
+    const legacyExerciseTab = () => {
       document.querySelectorAll('#exModal .tabs button').forEach((b) => b.classList.remove('on'))
       btn.classList.add('on')
       const tab = btn.dataset.extab
@@ -2802,6 +3994,10 @@ function bind() {
       $('paneExCustom').style.display = tab === 'custom' ? '' : 'none'
       $('paneExDetail').style.display = 'none'
       if (tab === 'custom') updateCustomExCalc()
+    }
+    btn.onclick = event => {
+      if(btn.dataset.extab!=='custom'||!fixtureRecordEnabled('exercise')||exerciseDraftPresent())return legacyExerciseTab()
+      openFixtureRecord(event,'exercise',viewDate,null,legacyExerciseTab,closeExModal)
     }
   })
 
@@ -2846,53 +4042,51 @@ function bind() {
   $('saveCustomEx').onclick = () => {
     const name = $('eName').value.trim()
     if (!name) return toast('先填运动名称')
-    if (exMode() === 'unit') {
-      const per = Math.max(1, Number($('ePer').value) || 10)
-      const kcalPer = Number($('eKcalPer').value)
-      const unit = $('eUnit').value.trim() || '次'
-      const qty = Math.max(1, Number($('eQty').value) || per)
-      if (!Number.isFinite(kcalPer) || kcalPer <= 0) return toast('填一下每多少个单位消耗多少大卡')
-      const kcal = Math.round((kcalPer / per) * qty)
-      state.exercises.push({ id: uid(), date: viewDate, name, qty, unit, kcal, photo: draftPhotos[0] || '' })
-      rememberUnitExercise(name, per, kcalPer, unit)
-      save()
-      closeExModal()
-      renderToday()
-      renderStats()
-      return toast(`已记录 ${name}`)
-    }
-    const perHour = Number($('eKcalH').value)
-    const minutes = Math.max(1, Number($('eMinutes').value) || 60)
-    if (!Number.isFinite(perHour) || perHour <= 0) return toast('名称和每小时热量都要填')
-    const kcal = Math.round((perHour * minutes) / 60)
-    state.exercises.push({ id: uid(), date: viewDate, name, minutes, unit: '分钟', kcal, photo: draftPhotos[0] || '' })
-    rememberExercise(name, perHour)
+    const entry = customExerciseInput()
+    if (entry.error) return toast(entry.error)
+    const { kcal, unit, qty, per, kcalPer, minutes, perHour } = entry
+    const amount = minutes === undefined ? { qty, unit } : { minutes, unit: '分钟' }
+    state.exercises.push({ id: uid(), date: viewDate, name, ...amount, kcal, photo: draftPhotos[0] || '' })
+    if (minutes === undefined) rememberUnitExercise(name, per, kcalPer, unit)
+    else rememberExercise(name, perHour)
     save()
     closeExModal()
     renderToday()
     renderStats()
-    toast(`已记录 ${name}`)
   }
 
   // weight
   $('weightDate').value = todayKey()
   $('weightDate').onchange = renderWeight
-  $('saveWeight').onclick = () => {
+  $('weightInput').onclick=event=>{
+    if(!fixtureWeightUsable()||!event.isTrusted)return
+    event.preventDefault()
+    beginFixtureWeight(event)
+  }
+  $('saveWeight').onclick = event => {
+    if(fixtureWeightUsable()){
+      if(event.isTrusted)beginFixtureWeight(event)
+      return
+    }
     const key = $('weightDate').value || todayKey()
     const kg = Number($('weightInput').value)
     if (!Number.isFinite(kg) || kg < 20 || kg > 400) return toast('体重填得不太对')
     const exist = state.weights.find((w) => w.date === key)
     if (exist) exist.kg = round2(kg)
-    else state.weights.push({ date: key, kg: round2(kg) })
+    else if(removedWeights.has(key)) {
+      const id=removedWeights.get(key)
+      state.weights.push({ ...(id==null?{}:{id}),date:key,kg:round2(kg) })
+    } else state.weights.push({ id: uid(), date: key, kg: round2(kg) })
+    removedWeights.delete(key)
     save()
     renderWeight()
     renderStats()
     renderToday()
     renderSettings()
-    toast(`已记录 ${labelOf(key)} 的体重`)
   }
 
-  $('newPost').onclick = openPost
+  $('newPost').onclick=beginFeedPost
+  $('newPostLocal').onclick=beginLocalPost
   $('postClose').onclick = () => $('postModal').classList.remove('on')
   $('postFile').onchange = async (e) => {
     const f = e.target.files && e.target.files[0]
@@ -2915,7 +4109,7 @@ function bind() {
       }
       state.feed = state.feed || []
       state.feed.unshift({
-        id: 'p' + Date.now(),
+        id: uid(),
         ts: Date.now(),
         text,
         img: imgFile,
@@ -2925,7 +4119,6 @@ function bind() {
       $('postModal').classList.remove('on')
       save()
       renderFeed()
-      toast('已发布')
     } finally {
       $('postSend').disabled = false
     }
@@ -2938,9 +4131,31 @@ function bind() {
     save()
     renderTip()
   }
-  $('weightInput').onkeydown = (e) => { if (!composingKey(e) && e.key === 'Enter') $('saveWeight').click() }
+  $('weightInput').onkeydown = e => {
+    if(composingKey(e)||e.key!=='Enter')return
+    if(fixtureWeightUsable()){
+      e.preventDefault()
+      if(e.isTrusted&&!e.repeat)beginFixtureWeight(e)
+    }else $('saveWeight').click()
+  }
 
   // settings
+  for(const [id,kind] of [
+    ['sSex','sex'],['sBirthday','birthday'],['sAge','age'],['sHeight','height'],['sActivity','activity'],
+    ['sTdee','tdeeOverride'],['sDeficit','deficit'],['sCredit','exerciseCredit'],['sProTarget','proTarget'],
+    ['sCarbTarget','carbTarget'],['sCarbRange','carbRange'],['sKcalFloat','kcalFuzz'],['calLow','kcalLow'],
+    ['sTargetWeight','targetWeight'],['editGoal','weightGoal']
+  ])bindFixtureSettings(id,kind)
+  $('setBudgetAge').onclick=event=>{
+    if(!event.isTrusted||$('setBudgetAge').hidden||!fixtureEditorsEnabled('age'))return
+    requestFixtureEditor(event,()=>window.lean.sync.openFixtureSettingsEditor('age'),()=>{
+      fixtureLegacyKinds.add('age')
+      refreshBudgetAgeEntry()
+      $('sBirthday').focus({preventScroll:true})
+      toast('暂不能打开年龄设置。原资料未改动。')
+    })
+  }
+  // Guest settings use local persistence. Account reset must pass through the native editor.
   const p = () => state.profile
   $('sSex').onchange = () => { p().sex = $('sSex').value; afterProfileChange() }
   $('sBirthday').onclick = () => window.leanBirthday.show(p(), key => {
@@ -2948,23 +4163,30 @@ function bind() {
     p().birthday = key
     afterProfileChange()
   })
-  $('sAge').onchange = () => {
-    if ($('sAge').disabled) return
-    p().age = Number($('sAge').value) || 25
+  $('sAge').onchange = event => {
+    const field=$('sAge'),value=field.valueAsNumber
+    if(!event.isTrusted||field.disabled)return
+    if(!Number.isInteger(value)||value<0||value>150){
+      renderSettings()
+      toast('请填写 0–150 的整数年龄。')
+      return
+    }
+    if(p().age===value)return
+    p().age=value
     afterProfileChange()
   }
-  $('sHeight').onchange = () => { p().height = Number($('sHeight').value) || 175; afterProfileChange() }
+  $('sHeight').onchange = () => { const entered=Number($('sHeight').value);myHeightNeedsReview=entered===175;p().height=entered||175;afterProfileChange() }
   $('sActivity').onchange = () => { p().activity = Number($('sActivity').value); afterProfileChange() }
-  $('sTdee').onchange = () => {
+  $('sTdee').onchange = event => {
     const v = Number($('sTdee').value)
     p().tdeeOverride = v > 0 && Math.abs(v - autoTdee()) > 0.5 ? Math.round(v) : null
-    afterProfileChange()
+    afterProfileChange(event.isTrusted)
   }
-  $('sDeficit').onchange = () => { p().deficit = Math.round(Number($('sDeficit').value) || 0); afterProfileChange() }
-  $('sCredit').onchange = () => {
+  $('sDeficit').onchange = event => { p().deficit = Math.round(Number($('sDeficit').value) || 0); afterProfileChange(event.isTrusted) }
+  $('sCredit').onchange = event => {
     const v = Number($('sCredit').value)
     p().exerciseCredit = Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.8
-    afterProfileChange()
+    afterProfileChange(event.isTrusted)
   }
   $('sProTarget').onchange = () => {
     const v = Number($('sProTarget').value)
@@ -2973,13 +4195,14 @@ function bind() {
   }
   $('sCarbTarget').onchange = () => { p().carbTarget = Math.max(0, Number($('sCarbTarget').value) || 0); afterProfileChange() }
   $('sCarbRange').onchange = () => { p().carbRange = Math.max(0, Number($('sCarbRange').value) || 0); afterProfileChange() }
-  $('sKcalFloat').onchange = () => { p().kcalFuzz = Math.max(0, Number($('sKcalFloat').value) || 0); afterProfileChange() }
+  $('sKcalFloat').onchange = event => { p().kcalFuzz = Math.max(0, Number($('sKcalFloat').value) || 0); afterProfileChange(event.isTrusted) }
   $('calPrev').onclick = () => shiftCalMonth(-1)
   $('calNext').onclick = () => shiftCalMonth(1)
-  $('calLow').onchange = () => {
+  $('calLow').onchange = event => {
     const v = Math.min(100, Math.max(0, Math.round(Number($('calLow').value) || 0)))
     $('calLow').value = v
     p().kcalLow = v
+    if(event.isTrusted)rememberExplicitTodayGoal()
     renderStats()
     renderSettings()
     saveNow()
@@ -2989,32 +4212,42 @@ function bind() {
     p().targetWeight = v > 0 ? round1(v) : null
     afterProfileChange()
   }
-  $('resetAuto').onclick = () => {
+  $('resetAuto').onclick = event => {
+    if(!event.isTrusted)return
+    // Do not fall through to a whole-journal save when account status is stale.
+    let area
+    try{area=window.lean.sync.cloudAreaInfo()}catch{}
+    if(!area||area.selectionNeedsReview||!['guest','cloud'].includes(area.ledgerMode)){
+      toast('暂时无法确认当前账本，目标未改动。')
+      return
+    }
+    if(area.ledgerMode==='cloud'){
+      const unavailable=()=>toast('暂时无法打开重算窗口，目标未改动。')
+      if(!fixtureEditorsEnabled('resetAuto'))return unavailable()
+      requestFixtureEditor(event,()=>window.lean.sync.openFixtureSettingsEditor('resetAuto'),unavailable)
+      return
+    }
     p().tdeeOverride = null
     p().proTarget = null
     p().deficit = 500
-    afterProfileChange()
-    toast('已按公式重算')
+    afterProfileChange(event.isTrusted)
   }
 
   $('openData').onclick = async () => {
-    const path = await window.lean.dataPath()
-    toast(path)
+    try { $('dataLocation').textContent = await window.lean.dataPath() }
+    catch (e) { toast(e.message || '无法读取数据文件位置') }
   }
 
   $('exportCsv').onclick = async () => {
-    let file
-    try { file = await window.lean.exportCsv(buildCsv(), `lean-${todayKey()}.csv`) } catch (e) { return toast(e.message) }
-    toast(file ? `已导出到 ${file}` : '已取消导出')
+    try { await window.lean.exportCsv(buildCsv(), `lean-${todayKey()}.csv`) } catch (e) { return toast(e.message) }
   }
 
   // 备份到云盘
   $('chooseBackupDir').onclick = async () => {
     if (typeof window.lean.chooseBackupDir !== 'function') return toast('这个版本还没有备份功能')
     const r = await window.lean.chooseBackupDir()
-    if (r.canceled) return toast('已取消')
+    if (r.canceled) return
     if (!r.ok) return toast(r.error || '选择失败')
-    toast(`已选好文件夹，可以备份或恢复`)
     refreshBackupInfo()
   }
 
@@ -3024,8 +4257,8 @@ function bind() {
     $('backupNow').disabled = true
     const r = await window.lean.backupNow()
     $('backupNow').disabled = false
-    if (r.canceled) return toast('已取消')
-    toast(r.ok ? '备份已保存' : r.error || '备份失败')
+    if (r.canceled) return
+    if (!r.ok) toast(r.error || '备份失败')
     refreshBackupInfo()
   }
 
@@ -3044,12 +4277,12 @@ function bind() {
   refreshBackupInfo()
 
   // 我的食物 / 我的运动：独立增删改
-  $('addCustomFood').onclick = () => openCustomFood(null)
+  $('addCustomFood').onclick = event => beginCatalogEditor(event,'customFood',null)
   $('closeCf').onclick = () => { $('cfModal').classList.remove('on'); editingCustomFood = null }
   $('cfSave').onclick = saveCustomFood
   for (const id of ['cfK', 'cfC', 'cfF', 'cfP']) document.getElementById(id).addEventListener('input', updateCfHint)
   $('cfDelete').onclick = deleteCustomFood
-  $('addCustomEx').onclick = () => openCustomEx(null)
+  $('addCustomEx').onclick = event => beginCatalogEditor(event,'customExercise',null)
   $('closeCe').onclick = () => { $('ceModal').classList.remove('on'); editingCustomEx = null }
   $('ceSave').onclick = saveCustomExDef
   $('ceDelete').onclick = deleteCustomEx
@@ -3117,7 +4350,6 @@ async function restoreFile(file) {
     restoring = true
     const res = await window.lean.restoreBackup(file)
     if (!res.ok) return restoreProblem(res.error)
-    try { sessionStorage.setItem('lean.result', bootOk ? 'merged' : 'recovered') } catch (_) {}
     location.reload()
   } catch (e) {
     restoreProblem(e.message)
@@ -3132,29 +4364,36 @@ window.prepareLeanClose = async () => {
   return await saveNow(true) ? { ready: true } : { ready: false, data: snapshotForSave() }
 }
 
-function updateCustomExCalc() {
+function customExerciseInput() {
+  const positive = n => validAmount(n) && n > 0
+  let result
   if (exMode() === 'unit') {
-    const per = Math.max(1, Number($('ePer').value) || 10)
-    const kcalPer = Number($('eKcalPer').value) || 0
-    const qty = Number($('eQty').value) || 0
-    const unit = $('eUnit').value.trim() || '次'
-    const each = kcalPer / per
-    const kcal = Math.round(each * qty)
-    $('eUnitHint').textContent = kcalPer > 0
-      ? `${per} ${unit} = ${kcalPer} 大卡（每次 ${round1(each)} 大卡）${qty > 0 ? `，${qty} ${unit} 记 ${fmt(kcal)} 大卡` : ''}`
-      : '填 10 次 = 3 大卡，再填这次做了 100 次'
-    $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-    $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
-    return
+    const per = numericField('ePer'), kcalPer = numericField('eKcalPer')
+    const qty = numericField('eQty'), unit = $('eUnit').value.trim() || '次'
+    if (!positive(per) || !positive(kcalPer)) return { error: '每份数量和消耗都应大于 0' }
+    if (!positive(qty)) return { error: '完成数量应大于 0' }
+    result = { per, kcalPer, qty, unit, kcal: Math.round((kcalPer / per) * qty) }
+  } else {
+    const perHour = numericField('eKcalH'), minutes = numericField('eMinutes')
+    if (!positive(perHour) || Math.round(perHour) <= 0) return { error: '请填写每小时消耗，四舍五入后应大于 0' }
+    if (!positive(minutes)) return { error: '运动时长应大于 0' }
+    result = { perHour, minutes, kcal: Math.round((perHour * minutes) / 60) }
   }
-  const perHour = Number($('eKcalH').value) || 0
-  const minutes = Math.max(1, Number($('eMinutes').value) || 60)
-  const kcal = Math.round((perHour * minutes) / 60)
-  $('eCustomKcal').textContent = `${fmt(kcal)} kcal`
-  $('eCustomCredit').textContent = creditText(viewDate, kcal, true)
+  return validAmount(result.kcal) ? result : { error: '请检查运动数量和消耗' }
 }
 
-function afterProfileChange() {
+function updateCustomExCalc() {
+  const { error, per, unit, kcalPer, qty, kcal } = customExerciseInput()
+  if (exMode() === 'unit') {
+    $('eUnitHint').textContent = error ||
+      `${per} ${unit} = ${kcalPer} 大卡（每次 ${round1(kcalPer / per)} 大卡），${qty} ${unit} 记 ${fmt(kcal)} 大卡`
+  }
+  $('eCustomKcal').textContent = error ? '—' : `${fmt(kcal)} kcal`
+  $('eCustomCredit').textContent = error ? '—' : creditText(viewDate, kcal, true)
+}
+
+function afterProfileChange(explicitGoal=false) {
+  if(explicitGoal)rememberExplicitTodayGoal()
   save()
   renderSettings()
   renderToday()
@@ -3165,7 +4404,7 @@ function afterProfileChange() {
 
 function buildCsv() {
   const rows = [['类型', '日期', '餐次', '名称', '份量', '数量(分钟/次/个/组)', '热量(kcal)', '碳水(g)', '脂肪(g)', '蛋白质(g)', '体重(kg)']]
-  const meals = [...state.meals].sort((a, b) => a.date.localeCompare(b.date))
+  const meals = [...visibleMeals()].sort((a, b) => a.date.localeCompare(b.date))
   for (const m of meals) {
     rows.push(['饮食', m.date, MEAL_LABELS[m.meal] || m.meal, m.name,
       amountLabel(m), '', round1(m.kcal), round1(m.carbs || 0), round1(m.fat || 0), round1(m.protein), ''])
@@ -3199,34 +4438,40 @@ function migrateData(loaded) {
   if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) return null
   const from = Number(loaded.version) || 1
   const next = { ...structuredClone(DEFAULT_DATA), ...loaded, version: DATA_VERSION }
-  next.profile = { ...DEFAULT_DATA.profile, ...(loaded.profile && typeof loaded.profile === 'object' ? loaded.profile : {}) }
+  const rawProfile=loaded.profile&&typeof loaded.profile==='object'&&!Array.isArray(loaded.profile)?loaded.profile:{}
+  next.profile={...DEFAULT_DATA.profile,...rawProfile}
+  if(!Object.prototype.hasOwnProperty.call(rawProfile,'age'))delete next.profile.age
   for (const key of DATA_ARRAYS) next[key] = Array.isArray(loaded[key]) ? loaded[key] : []
 
   // v1 只存「热量上限」，换算成目标缺口
-  if (next.profile.calTarget) {
-    const computed = tdeeFromProfile(next.profile)
-    next.profile.deficit = Math.max(0, Math.round(computed - next.profile.calTarget))
-    delete next.profile.calTarget
+  const target = next.profile.calTarget
+  if (typeof target === 'number' && Number.isFinite(target) && target > 0) {
+    const deficit = Math.round(tdeeFromProfile(next.profile, next.weights) - target)
+    if (Number.isSafeInteger(deficit)) {
+      next.profile.deficit = deficit
+      delete next.profile.calTarget
+    }
   }
 
   // v2 → v3：冷知识从全局偏移改成「每天锁定一条」，老偏移并到当天
   if (!next.tipByDate || typeof next.tipByDate !== 'object') next.tipByDate = {}
   if (typeof next.tipOffset === 'number' && next.tipOffset) {
-    const d = new Date()
-    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const key = todayKey()
     if (next.tipByDate[key] === undefined) next.tipByDate[key] = ((next.tipOffset % TIPS.length) + TIPS.length) % TIPS.length
     delete next.tipOffset
   }
 
+  profileSources.set(next.profile, loaded.profile)
+  reconcileFavorites(next)
   if (from < DATA_VERSION) console.info(`[Lean] 数据从 v${from} 升级到 v${DATA_VERSION}（记录 0 丢失）`)
   return next
 }
 
 /** 用某份 profile 算自动消耗（迁移时 state 还没换过来） */
-function tdeeFromProfile(p) {
-  const weight = latestWeight() ?? 70
-  const base = 10 * weight + 6.25 * Number(p.height) - 5 * Number(window.leanBirthday.age(p)) + (p.sex === 'male' ? 5 : -161)
-  return Math.round(base * (Number(p.activity) || 1.375))
+function tdeeFromProfile(p, weights) {
+  if (Number.isSafeInteger(p.tdeeOverride) && p.tdeeOverride > 0 && p.tdeeOverride <= 100000)
+    return p.tdeeOverride
+  return Math.round(bmr(p, latestWeight(weights) ?? 70) * p.activity)
 }
 
 /**
@@ -3257,6 +4502,7 @@ async function boot() {
   foodNames = null
   exerciseLib = await window.lean.loadExercises()
   const loaded = await window.lean.loadData()
+  openedWithoutDiskLedger=loaded===null
   if (loaded?.backupFailed) {
     document.querySelector('.app').hidden = true
     $('recoveryPanel').hidden = false
@@ -3277,8 +4523,10 @@ async function boot() {
     }
     return
   }
+  observeMyArchivedHeight(loaded)
   const migrated = migrateData(loaded)
   if (migrated) state = migrated
+  refreshFavoriteProjection()
 
   bind()
   initMealPick()
@@ -3288,13 +4536,7 @@ async function boot() {
   renderSettings()
   setSaveStatus('saved')
   bootOk = true
-  if (rememberGoals() && loaded && window.lean.canAutoSaveGoals()) save()
-  try {
-    const result = sessionStorage.getItem('lean.result')
-    sessionStorage.removeItem('lean.result')
-    if (result === 'merged') toast('备份已合并，手机记录已保留')
-    if (result === 'recovered') toast('已从备份恢复')
-  } catch (_) {}
+  if (window.leanSyncReady) window.leanSyncReady()
   // 后台把老数据里的内嵌动态图搬成文件；失败了也不影响正常使用
   migrateInlineFeedImages().catch((err) => console.error('[Lean] 动态图片迁移失败', err))
 
@@ -3310,7 +4552,6 @@ async function boot() {
     shownDay = now
     if (viewDate === previous || viewDate > now) viewDate = now
     if ($('weightDate').value === previous) $('weightDate').value = now
-    if (rememberGoals() && window.lean.canAutoSaveGoals()) save()
     renderToday()
     renderWeight()
     renderStats()

@@ -70,7 +70,9 @@ final class Journal {
     static JSONObject check(JSONObject d) throws Exception {
         if (d!=null && d.has("version") && d.getInt("version")>3) throw new Newer(d.getInt("version"));
         require(d!=null && (d.has("meals") || d.has("profile") || d.has("weights") || d.has("exercises")), "无法识别记录格式");
-        if (d.has("profile")) {
+        // R1 may retain an explicit null from an older saved snapshot.
+        // Do not synthesize profile data, or accept arrays/scalars here.
+        if (d.has("profile") && !d.isNull("profile")) {
             JSONObject p=d.getJSONObject("profile");
             checkFields(p,"age","height","activity","tdeeOverride","deficit","exerciseCredit","proTarget","carbTarget","carbRange","targetWeight","kcalFuzz","kcalLow","calTarget");
         }
@@ -135,7 +137,45 @@ final class Journal {
         return broken ? new JSONObject().put("recoveryRequired",true) : JSONObject.NULL;
     }
     // Only a primary, healthy store may automatically persist a new goal marker.
-    synchronized boolean canAutoSaveGoals() { return "ready".equals(mode); }
+    // Rebuilt entry removes synthetic boot/day-switch persistence. Manual save
+    // and media/backup operations retain their original local gates.
+    synchronized boolean canAutoSaveGoals() { return false; }
+    synchronized boolean firstPullEmpty() {return "ready".equals(mode)&&vacantFirstPullFiles();}
+    // A separately reserved cloud tree does not call load() (which may migrate
+    // old documents). Establish readiness only if its physical tree is empty.
+    synchronized boolean initializeVacantCloud(){
+        if(!"loading".equals(mode)||!vacantFirstPullFiles()||
+            !Files.isDirectory(images.toPath(),LinkOption.NOFOLLOW_LINKS)||
+            !Files.isDirectory(snapshots.toPath(),LinkOption.NOFOLLOW_LINKS))return false;
+        mode="ready";return true;
+    }
+    private boolean vacantFirstPullFiles(){
+        if(data.exists()||previous.exists())return false;
+        String[] root=home.list(),oldImages=images.list(),oldSnapshots=snapshots.list();
+        if(root==null||oldImages==null||oldSnapshots==null||oldImages.length!=0||oldSnapshots.length!=0)return false;
+        for(String entry:root)if(!entry.equals("images")&&!entry.equals("snapshots"))return false;
+        return true;
+    }
+    synchronized void installVerifiedFirstSnapshot(byte[] verified)throws Exception {
+        require(firstPullEmpty(),"本机已不是空账本");
+        require(verified!=null&&verified.length>0&&verified.length<=MAX_DOC,"云端账本大小不合规");
+        check(new JSONObject(text(verified)));
+        put(data,verified);mode="ready";
+    }
+    synchronized boolean applyVerifiedForeground(byte[] expected,byte[] next)throws Exception{
+        if(!"ready".equals(mode)||!data.isFile()||next==null||next.length==0||next.length>MAX_DOC)return false;
+        byte[] prior=read(data);
+        if(!Arrays.equals(expected,prior))return false;
+        check(new JSONObject(text(prior)));
+        check(new JSONObject(text(next)));
+        if(Arrays.equals(prior,next))return true;
+        put(previous,prior);snapshot(prior);put(data,next);
+        return Arrays.equals(next,read(data));
+    }
+    synchronized boolean applyExplicitNativeRecord(byte[] expected,byte[] next)throws Exception{
+        return applyVerifiedForeground(expected,next);
+    }
+    synchronized boolean readyForExplicitMeal(){return "ready".equals(mode);}
     synchronized void save(JSONObject d) throws Exception {
         require("ready".equals(mode)||"fallback".equals(mode),"记录处于只读模式");
         check(d);
@@ -151,7 +191,7 @@ final class Journal {
     }
     private void snapshot(byte[] raw) {
         try {
-            File today=new File(snapshots,"data-"+LocalDate.now().toString().replace("-","")+".json");
+            File today=new File(snapshots,"data-"+LocalDate.now(RebuiltSync.LEDGER_ZONE).toString().replace("-","")+".json");
             if (!today.exists()) put(today,raw);
             List<String> days=new ArrayList<>();
             for(String n:snapshots.list()) if (n.matches("data-[0-9]{8}[.]json")) days.add(n);
@@ -200,6 +240,9 @@ final class Journal {
         return keep;
     }
     synchronized boolean discard(String n) throws Exception { return !retained().contains(n) && image(n).delete(); }
+    synchronized int collectAutomatic(JSONArray used,boolean verifiedOwner) throws Exception {
+        return verifiedOwner?collect(used):0;
+    }
     synchronized int collect(JSONArray used) throws Exception {
         Set<String> keep=retained();
         for(int i=0;i<used.length();i++) keep.add(used.getString(i));
@@ -443,7 +486,7 @@ final class Journal {
             local.put("goalHistory",history); // Also block the generic metadata copy below.
         }
         if (other==null) return;
-        String today=LocalDate.now().toString(), first=today;
+        String today=LocalDate.now(RebuiltSync.LEDGER_ZONE).toString(), first=today;
         for (Iterator<String> it=history.keys();it.hasNext();) {
             String day=it.next();
             if (goalDate(day) && day.compareTo(first)<0) first=day;
@@ -461,7 +504,7 @@ final class Journal {
     }
     private static JSONObject merge(JSONObject local,Backup b,Map<String,String> plan) throws Exception {
         boolean pristine=countLogs(local,Collections.emptySet())==0 && defaultProfile(local.optJSONObject("profile"));
-        if (pristine && b.data.has("profile")) local.put("profile",b.data.getJSONObject("profile"));
+        if (pristine && b.data.optJSONObject("profile")!=null) local.put("profile",b.data.getJSONObject("profile"));
         else if (!local.has("profile") && !pristine) local.put("profile",new JSONObject());
         for (String table:TABLES) {
             JSONArray other=b.data.optJSONArray(table);

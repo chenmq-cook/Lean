@@ -7,11 +7,43 @@ async function gpt(action,arg) {
 }
 
 contextBridge.exposeInMainWorld('lean', {
+  sync: Object.freeze({
+    onSignal: fn => {
+      if(typeof fn !== 'function')return
+      const handler=(_e,value)=>fn(value)
+      ipcRenderer.on('lean-sync:signal',handler)
+      return ()=>ipcRenderer.removeListener('lean-sync:signal',handler)
+    },
+    probe: () => ipcRenderer.invoke('lean-sync:probe','resume'),
+    status: () => ipcRenderer.invoke('lean-sync:status'),
+    login: arg => ipcRenderer.invoke('lean-sync:login', arg),
+    resume: () => ipcRenderer.invoke('lean-sync:resume'),
+    claim: id => ipcRenderer.invoke('lean-sync:claim',id),
+    declineClaim: () => ipcRenderer.invoke('lean-sync:declineClaim'),
+    capabilities: () => ipcRenderer.invoke('lean-sync:capabilities'),
+    recoveryRequest: arg => ipcRenderer.invoke('lean-sync:recoveryRequest',arg),
+    recoveryReset: arg => ipcRenderer.invoke('lean-sync:recoveryReset',arg),
+    changePassword: arg => ipcRenderer.invoke('lean-sync:changePassword',arg),
+    logout: () => ipcRenderer.invoke('lean-sync:logout'),
+    sessions: () => ipcRenderer.invoke('lean-sync:sessions'),
+    revokeDevice: id => ipcRenderer.invoke('lean-sync:revokeDevice',id),
+    preview: trigger => ipcRenderer.invoke('lean-sync:preview',['local','wake','manual','inbound-records','inbound-exercises'].includes(trigger)?trigger:undefined),
+    saveConflictDraft: arg => ipcRenderer.invoke('lean-sync:saveConflictDraft', arg),
+    settingsStatus: () => ipcRenderer.invoke('lean-sync:settingsStatus'),
+    stageSettings: arg => ipcRenderer.invoke('lean-sync:stageSettings',arg),
+    syncSettings: () => ipcRenderer.invoke('lean-sync:syncSettings'),
+    reviewSettings: () => ipcRenderer.invoke('lean-sync:reviewSettings'),
+    archiveSettings: id => ipcRenderer.invoke('lean-sync:archiveSettings',id),
+    resolve: (id,choices) => ipcRenderer.invoke('lean-sync:resolve', {id,choices}),
+    cancel: () => ipcRenderer.invoke('lean-sync:cancel'),
+    confirm: id => ipcRenderer.invoke('lean-sync:confirm', id),
+    apply: id => ipcRenderer.invoke('lean-sync:apply', id)
+  }),
   gptStatus: (choose=false) => gpt('status',choose === true),
   gptRun: ({model,effort,text}) => gpt('run',{model,effort,text}),
   gptCancel: () => gpt('cancel'),
   loadData: () => ipcRenderer.invoke('data:load'),
-  saveData: (data) => ipcRenderer.invoke('data:save', data),
+  saveData: (data, actions=[], epoch) => ipcRenderer.invoke('data:save', data, actions, epoch),
   loadFoods: () => ipcRenderer.invoke('foods:load'),
   loadExercises: () => ipcRenderer.invoke('exercises:load'),
   dataPath: () => ipcRenderer.invoke('app:dataPath'),

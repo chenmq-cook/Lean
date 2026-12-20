@@ -1,0 +1,285 @@
+/* Presentation only: the app uses a light palette outside forced system colors, the app font setting
+   is device-local, and the existing account/sync controls retain their IDs. */
+@media (forced-colors: none) {
+  :root {
+    color-scheme:light;
+    --bg:#f1f7ef; --surface:#fbfdf9; --card:#fbfdf9;
+    --line:#d2e4d3; --line-strong:#a8c3ac;
+    --text:#204131; --text-2:#3e5e49; --text-3:#4d6b54;
+    --dim:#3e5e49; --dim-2:#4d6b54;
+    --accent:#2c6b4f; --green:#347356; --green-soft:#76a787; --amber:#92591f;
+    --lean-side:#e3f2e6; --lean-picked:#d2e8d4; --lean-hover:#e8f1e5;
+    --lean-focus:#365f43;
+  }
+  .sidebar {background:var(--lean-side)}
+  .sidebar .brand {color:#1e4230}
+  .sidebar .brand span,.side-foot .ghost,.side-foot .ghost:hover {color:var(--text-3)}
+  .nav button {color:var(--text)}
+  .nav button:hover {background:var(--lean-hover);color:var(--text)}
+  .nav button.active,.nav button.active:hover {background:var(--lean-picked);color:#193d2d;box-shadow:inset 3px 0 #376d50}
+  .sidebar .lg-launch {background:var(--surface);border-color:var(--line-strong);color:var(--text)}
+  #view-today .hero {background:#e2efdf;border-color:#c9ddca}
+  .ring-bg {stroke:#c6dfc9}
+  .ring-fg {stroke:#387654}
+  .toast {color:#fff}
+  #accountSettingsPage [data-lean-account-panel] {
+    --lac-paper:var(--surface);--lac-panel:var(--lean-hover);--lac-border:var(--line);
+    --lac-input:#fff;--lac-ink:var(--text);--lac-muted:var(--text-2);
+    --lac-green:var(--accent);--lac-hover:#23573f;--lac-focus:var(--lean-focus);
+    --lac-pill:var(--lean-hover);--lac-button-text:#fff;
+    --lac-alert:#92452d;--lac-alert-bg:#fcf0ed;
+  }
+}
+
+:root {
+  --lean-font-page:22px; --lean-font-budget:44px; --lean-font-ring:16px;
+  --lean-font-stat:18px; --lean-font-weight:39px; --lean-font-fact:17px;
+  --lean-font-action:12px; --lean-font-row-title:14px; --lean-font-account-title:1.16rem;
+}
+:root[data-lean-font-size="small"] {
+  --lean-font-page:20px; --lean-font-budget:39px; --lean-font-ring:15px;
+  --lean-font-stat:16px; --lean-font-weight:34px; --lean-font-fact:15px;
+  --lean-font-action:12px; --lean-font-row-title:13.5px; --lean-font-account-title:1.08rem;
+}
+:root[data-lean-font-size="large"] {
+  --lean-font-page:27px; --lean-font-budget:54px; --lean-font-ring:19px;
+  --lean-font-stat:22px; --lean-font-weight:47px; --lean-font-fact:20px;
+  --lean-font-action:15px; --lean-font-row-title:17px; --lean-font-account-title:1.34rem;
+}
+.nav {flex:1; min-height:0}
+.nav button[data-view="settings"] {margin-top:auto; min-height:38px}
+.sidebar .side-foot {margin-top:6px}
+.sidebar .lg-launch {margin-top:6px}
+#datePop { -webkit-app-region:no-drag }
+#view-settings .settings-head { -webkit-app-region:drag }
+.view h1 {font-size:var(--lean-font-page)}
+.hero-num span {font-size:var(--lean-font-budget)}
+.ring-label span {font-size:var(--lean-font-ring)}
+.hero-facts .hf b,.hero-facts .hf-main b {font-size:var(--lean-font-fact)}
+.wn-value b {font-size:var(--lean-font-weight)}
+.stat .v {font-size:var(--lean-font-stat)}
+.journal-head .actions {flex-wrap:wrap}
+.journal-head :is(#addFood,#addExercise) {font-size:var(--lean-font-action);min-block-size:40px;min-inline-size:90px}
+#accountSettingsPage [data-lean-account-heading] {font-size:var(--lean-font-account-title)}
+.settings-account-heading {display:flex;gap:10px;align-items:center;min-width:0}
+.settings-account-heading img {flex:none;border:1px solid var(--line);border-radius:10px;background:var(--lean-side,var(--surface))}
+#accountSettingsPage #syncBadge {display:none !important}
+#accountSettingsPage #syncState {overflow-wrap:anywhere;white-space:normal;color:var(--text-2)}
+#accountSettingsPage .account-title {flex-wrap:wrap}
+#accountSettingsPage .sync-repair-link {min-height:38px}
+
+@media (forced-colors: none) {
+  main:has(> #view-settings.active > #settingsMenu:not([hidden])) {background:var(--surface)}
+}
+#view-settings > #settingsHeading h1 {font-weight:550;margin-block-end:21px}
+#settingsMenu {
+  display:grid;width:100%;max-width:452px;gap:16px;
+  margin:0;padding:0;border:0;border-radius:0;background:transparent;
+}
+.lean-settings-list {display:grid;gap:4px;margin:0;min-width:0}
+.lean-settings-list h2 {
+  font-size:12px;font-weight:540;line-height:1.35;color:var(--text-2);
+  margin:0;padding-inline:9px;
+}
+.lean-settings-list + .lean-settings-list {border-top:1px solid var(--line);padding-top:12px}
+.lean-settings-rows {min-width:0}
+#settingsMenu .lean-settings-rows button {
+  display:grid;grid-template-columns:minmax(0,1fr) auto 12px;align-items:center;gap:8px;
+  width:100%;min-height:44px;text-align:left;padding:5px 9px;
+  border:0;border-radius:7px;background:transparent;box-shadow:none;color:var(--text);font:inherit;
+}
+#settingsMenu .lean-settings-rows button:hover {background:var(--lean-hover,var(--card));color:var(--text)}
+.settings-row-label {
+  grid-column:1;font-size:var(--lean-font-row-title);font-weight:400;line-height:1.3;overflow-wrap:anywhere;
+}
+.settings-row-status {
+  grid-column:2;color:var(--text-2);font-size:12px;line-height:1.25;max-width:10em;text-align:right;
+}
+.settings-row-status:empty {display:none}
+.settings-row-arrow {
+  grid-column:3;grid-row:1;color:var(--text-3);font-size:17px;font-weight:400;line-height:1;text-align:right;
+}
+:root[data-lean-font-size="large"] .settings-row-status {font-size:14px}
+.settings-subhead {display:flex;align-items:center;gap:9px;margin:0 0 19px;flex-wrap:wrap}
+.settings-subhead h1 {margin:0}
+#settingsBack {min-height:36px;-webkit-app-region:no-drag}
+.font-size-options {
+  max-width:550px;min-width:0;padding:12px 14px 14px;border:1px solid var(--line);
+  border-radius:12px;background:var(--surface);
+}
+.font-size-options legend {padding:0 6px;font-size:var(--lean-font-row-title);font-weight:650}
+.font-size-options p {color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}
+.font-size-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px}
+.font-size-choices label {
+  display:flex;align-items:center;gap:7px;min-width:0;min-height:44px;padding:7px 9px;
+  border:1px solid var(--line-strong);border-radius:8px;cursor:pointer;overflow-wrap:anywhere;
+}
+.font-size-choices input {accent-color:var(--accent);flex:none;margin:0}
+.font-size-choices label:has(input:checked) {background:var(--lean-picked,#e5f1e3);border-color:var(--accent);font-weight:650;color:var(--text)}
+.font-size-choices label:has(input:focus-visible),.nav button:focus-visible,#settingsMenu button:focus-visible {
+  outline:2px solid var(--lean-focus,#4d835f);outline-offset:-3px;
+}
+.font-size-options .font-size-warning:not(:empty) {color:#873c14;margin-top:10px}
+:root[data-lean-font-size="large"] .hero-facts {flex-wrap:wrap}
+:root[data-lean-font-size="large"] .journal-head {flex-wrap:wrap}
+@media (max-width:490px) {
+  /* On narrow windows the existing status text is hidden by default. Keep a
+     failing Save explainable/clickable without crowding the date on success. */
+  .topbar #saveText.err {display:inline-block;max-width:94px;white-space:normal}
+}
+@media (max-width:440px) {
+  #view-today .hero {flex-wrap:wrap;align-items:start;gap:12px}
+  #view-today .hero > :first-child {flex:1 1 100%;min-width:0}
+  #view-today .hero-num {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 7px}
+  #view-today .hero-num span {min-width:0;overflow-wrap:anywhere}
+  #view-today .hero-facts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  #view-today .hero-facts :is(.hf b,.hf i) {overflow-wrap:anywhere}
+  #view-today .ring-wrap {margin-inline:auto;flex:0 0 auto}
+}
+@media (max-width:340px) { .font-size-choices {grid-template-columns:1fr} }
+@media (prefers-reduced-motion:reduce) { .nav button {transition:none} }
+
+/* Only the review page groups existing states; the controls keep their flows. */
+#syncConflictPage:has(#syncSettingsOutbox:not([hidden])) #syncRecordReview {margin-top:22px}
+#syncConflictPage[data-settings-only="true"] :is(#syncRecordReview,#syncSettingsHeading) {display:none}
+#syncRecordReview .conflict-intro {align-items:center;gap:8px;padding-bottom:6px}
+#syncRecordReview #syncHeading,
+#syncRecordReview #syncRule {display:none}
+#syncConflictPage:has(#syncSettingsOutbox:not([hidden])):is([data-record-review="conflict"],[data-record-review="review"]) #syncHeading,
+#syncConflictPage:has(#syncSettingsOutbox:not([hidden])):has(#syncGrid .conflict-card) #syncHeading,
+#syncRecordReview:has(#syncConflictActions:not([hidden])) #syncRule {display:block}
+#syncRecordReview #syncHeading,
+#syncSettingsHeading {margin:0 0 7px;font-size:var(--lean-font-row-title);font-weight:560;line-height:1.4}
+#syncRecordReview #syncRule {margin:0 0 5px;color:var(--text-2);line-height:1.45}
+#syncRecordReview #syncConflictCheck {min-height:44px}
+#syncSettingsOutbox {width:100%;max-width:510px;box-sizing:border-box;margin:0}
+#syncSettingsDraftStatus,#syncSettingsReadbackStatus {margin:0 0 8px;line-height:1.5;overflow-wrap:anywhere}
+#syncSettingsDraftStatus time {white-space:nowrap}
+#syncSettingsReadbackStatus {color:var(--text-2)}
+.settings-review-actions {display:flex;align-items:start;gap:5px 10px;flex-wrap:wrap}
+#syncSettingsOutbox button {
+  max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;
+}
+#syncSettingsRecheck[aria-disabled="true"] {opacity:.72;cursor:progress}
+#syncSettingsOutbox .conflict-quiet {
+  font:inherit;color:var(--text-2);border:1px solid transparent;padding:6px 10px;
+  background:transparent;border-radius:8px;cursor:pointer;text-align:left;
+}
+#syncSettingsOutbox .conflict-quiet:hover {background:var(--lean-hover,var(--surface));color:var(--text)}
+
+/* Desktop action density is scoped to the review body; the navigation and
+   title's Back button keep their original geometry. */
+@media (min-width:721px) {
+  #syncConflictPage #syncRecordReview {max-width:640px}
+  #syncConflictPage :is(.settings-review-actions,.conflict-controls) {
+    align-items:center;gap:5px 10px;
+  }
+  #syncConflictPage :is(#syncSettingsRecheck,#syncSettingsArchive,#syncConflictCheck,#syncDraftSave,#syncConflictApply) {
+    box-sizing:border-box;min-height:32px;min-width:0;width:auto;flex:0 0 auto;
+    padding:5px 12px;border-radius:6px;
+    font-size:max(13px,var(--lean-font-action));line-height:1.35;
+  }
+  #syncConflictPage #syncSettingsArchive {padding-inline:8px}
+  #syncConflictPage #syncSettingsArchive:hover {text-decoration:underline;text-underline-offset:2px}
+}
+
+/* One reading column and one surface for the active review page only. */
+#view-settings:has(> #syncConflictPage:not([hidden])) > :is(#settingsSubhead,#syncConflictPage) {
+  inline-size:100%;max-inline-size:640px;margin-inline:auto;
+}
+#view-settings:has(> #syncConflictPage:not([hidden])) > #settingsSubhead {margin-block-end:12px}
+#view-settings:has(> #syncConflictPage:not([hidden])) > #settingsSubhead #settingsBack {
+  background:transparent;border-color:transparent;color:var(--text-2);box-shadow:none;
+}
+#view-settings:has(> #syncConflictPage:not([hidden])) > #settingsSubhead #settingsBack:hover {
+  background:var(--lean-hover,var(--surface));color:var(--text);
+}
+#view-settings:has(> #syncConflictPage:not([hidden])) > #settingsSubhead #settingsBack:focus-visible {
+  outline:2px solid var(--lean-focus,currentColor);outline-offset:2px;
+}
+@media (min-width:721px) {
+  #view-settings:has(> #syncConflictPage:not([hidden])) > #settingsSubhead #settingsBack {
+    min-height:32px;padding:4px 8px;line-height:1.35;border-radius:6px;
+  }
+}
+#syncConflictPage {
+  box-sizing:border-box;padding:14px 16px;border:1px solid var(--line);border-radius:12px;
+  background:var(--surface);
+}
+#syncConflictPage > :is(#syncSettingsOutbox,#syncRecordReview) {max-inline-size:none}
+#syncConflictPage:not([data-settings-only="true"]):has(> #syncSettingsOutbox:not([hidden])) > #syncRecordReview {
+  margin-block-start:14px;padding-block-start:12px;border-block-start:1px solid var(--line);
+}
+/* Keep genuine choice control boundaries; the fieldset and footer need no second card. */
+#syncConflictPage :is(.conflict-card,.conflict-actions) {
+  border:0;border-block-start:1px solid var(--line);border-radius:0;box-shadow:none;
+}
+#syncConflictPage .conflict-card {padding:5px 0 6px;background:transparent}
+#syncConflictPage .conflict-card legend {padding-inline-start:0}
+#syncConflictPage .conflict-actions {margin-block-start:6px;padding:8px 0;background:var(--surface)}
+@media (max-width:490px) {
+  #syncConflictPage {padding:11px 12px;border-radius:10px}
+}
+
+/* A settings-only card uses both ends on desktop; status and actions stack
+   naturally in the existing order when a useful second column won't fit. */
+@media (min-width:900px) {
+  #syncConflictPage[data-settings-only="true"] > #syncSettingsOutbox:not([hidden]) {
+    display:grid;grid-template-columns:minmax(0,1fr) max-content;
+    align-items:center;gap:5px 18px;
+  }
+  #syncConflictPage[data-settings-only="true"] #syncSettingsDraftStatus {
+    grid-column:1;grid-row:1;margin:0;
+  }
+  #syncConflictPage[data-settings-only="true"] #syncSettingsReadbackStatus {
+    grid-column:1/-1;grid-row:2;margin:0;
+  }
+  #syncConflictPage[data-settings-only="true"] .settings-review-actions {
+    grid-column:2;grid-row:1;justify-self:end;
+  }
+}
+
+#syncAttention:not([hidden]) {
+  display:block; flex:none; margin-top:6px; border:1px solid #a8c9b5; background:#f5fff8;
+  color:#23533b; border-radius:9px; padding:7px 1px;
+  font-family:inherit; font-weight:600; line-height:1.3; font-size:12px; cursor:pointer; -webkit-app-region:no-drag;
+}
+#syncAttention:hover { background:#dff4e5; }
+@media (max-width:520px) { #syncAttention:not([hidden]) {font-size:11px} }
+
+/* Keep sign-in colors local to the account page, including system dark mode. */
+#accountSettingsPage [data-lean-account-card] {
+  padding:clamp(18px,3vw,32px);border-radius:24px;color:var(--lac-ink);
+}
+#accountSettingsPage .settings-account-heading img {
+  box-sizing:border-box;width:56px;height:56px;padding:7px;border-radius:18px;background:var(--lac-pill);
+}
+#accountSettingsPage [data-lean-account-heading] {
+  font-size:calc(var(--lean-font-account-title) * 1.35);line-height:1.25;color:var(--lac-ink);
+}
+#accountSettingsPage #syncState {color:var(--lac-green);background:var(--lac-pill)}
+#accountSettingsPage #syncHint {line-height:1.65;margin:15px 0 22px;color:var(--lac-muted)}
+#accountSettingsPage #syncAuth {
+  grid-template-columns:minmax(0,1fr);gap:7px;
+}
+#syncAuth label {font-size:.92rem;font-weight:650;color:var(--lac-ink)}
+#syncAuth input {
+  min-height:48px;margin-bottom:9px;padding:11px 15px;border-radius:15px;
+  color:var(--lac-ink);background:var(--lac-input);border-color:var(--lac-border);
+}
+#syncAuth input:focus-visible {outline:2px solid var(--lac-focus);outline-offset:1px}
+#syncAuth .account-actions {margin-top:6px}
+#syncAuth button {min-height:46px;border-radius:15px}
+#syncAuth #syncSubmit {flex:1 1 auto;font-size:1rem}
+@media (prefers-color-scheme:dark) and (forced-colors:none) {
+  #accountSettingsPage [data-lean-account-panel]:has(#syncAuth:not([hidden])) {
+    color-scheme:dark;--surface:#1b2b23;--text:#f0f6ea;--text-2:#c8d9cd;--line:#425b4c;--accent:#b6dda2;
+    --lac-input:#243a2e;--lac-pill:#2b4033;--lac-button-text:#173427;--lac-focus:#c3e99e;--lac-hover:#c3e99e;
+    --lac-alert:#ffb8ae;--lac-alert-bg:#382824;--lac-shadow:none;
+  }
+  #accountSettingsPage:has(#syncAuth:not([hidden])) #syncNote[data-warning=yes] {color:var(--lac-alert)}
+}
+#dataLocation:not(:empty) {
+  display:block;max-height:8em;overflow:auto;overflow-wrap:anywhere;user-select:text;
+  font-size:12px;line-height:1.5;color:var(--text-2);margin-top:6px;
+}

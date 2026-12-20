@@ -19,8 +19,12 @@
     // By month/day comparison, a leap-day birthday rolls over on March 1 in ordinary years.
     return Number(today.slice(0, 4)) - y - Number(today.slice(5) < key.slice(5))
   }
+  function savedAge(profile){
+    const value=profile.age
+    return Number.isInteger(value)&&value>=0&&value<=150?value:null
+  }
   function age(profile) {
-    return completedYears(profile.birthday) ?? profile.age
+    return savedAge(profile) ?? completedYears(profile.birthday) ?? 25
   }
   function render(profile) {
     const value = completedYears(profile.birthday)
@@ -31,9 +35,14 @@
     id('birthHint').textContent = invalid ? '日期无效，暂用手填年龄' : (auto ? '轻触修改或清除' : '选填，自动计算年龄')
     trigger.setAttribute('aria-label', '生日，' + text)
     id('sAge').disabled = auto
-    id('birthAuto').hidden = !auto
-    if (auto) profile.age = value // Desktop readers still consume a numeric age.
-    return profile.age
+    const manual=savedAge(profile)
+    const source=id('birthAuto')
+    source.hidden=!auto&&manual!==null
+    source.textContent=auto?(manual===null?
+      '按生日推算，未保存为手填年龄。':
+      '生日推算 '+value+' 岁；预算按已记录 '+manual+' 岁。'):
+      manual===null?'未填写，预算暂按 25 岁估算。':''
+    return auto?value:manual??''
   }
   function draftKey() { return fields[0] + '-' + pad(fields[1]) + '-' + pad(fields[2]) }
   function draw() {

@@ -35,8 +35,49 @@
   const api = {
     get reloaded() { return restored },
     loadData: async () => call('loadData'),
+    favoriteLocalPresentation: () => call('favoriteLocalPresentation'),
     canAutoSaveGoals: () => !restored && call('canAutoSaveGoals'),
-    saveData: async data => !restored && call('saveData',data),
+    saveData: async (data,actions=[]) => {
+      if (restored) throw Error('请等待重新载入')
+      const done=call('saveData',data,actions)
+      if(window.leanSyncSaved)window.leanSyncSaved()
+      return done
+    },
+    sync: Object.freeze({
+      status: () => request('syncStatus'),
+      cloudAreaInfo: () => call('cloudAreaInfo'),
+      cloudAreaSwitch: () => request('cloudAreaSwitch'),
+      login: () => request('syncLogin'),
+      foregroundRendererReady: () => call('foregroundRendererReady'),
+      acceptForeground: offerId => call('acceptForeground',offerId),
+      read: automatic => request('syncRead',automatic),
+      prepare: (ticket,resolved,put,projection,input,removed,candidate) => request('syncPrepare',ticket,resolved,put,projection,input,removed,candidate),
+      finish: (ticket,candidate,apply) => call('syncFinish',ticket,candidate,apply),
+      cancel: () => call('syncCancel'),
+      logout: () => request('syncSignOut'),
+      deleteRecord: (table,label,id) => request('deleteRecord',table,label,id),
+      deleteExercise: (day,id) => request('deleteExercise',day,id),
+      openMealDeletion: (day,id) => request('openMealDeletion',day,id),
+      mealDeletionStatus: () => call('mealDeletionStatus'),
+      acceptMealDeletions: () => call('acceptMealDeletions'),
+      openFixtureMealEditor: (date,id=null) => request('openFixtureMealEditor',date,id),
+      openFixtureSettingsEditor: kind => request('openFixtureSettingsEditor',kind),
+      mealShortcutBegin: (locator,slot) => call('mealShortcutBegin',locator,slot),
+      quickMealStatus: () => call('quickMealStatus'),
+      openQuickReview: (day,id) => request('openQuickReview',day,id),
+      scopedDeleteReviewRows: () => call('scopedDeleteReviewRows'),
+      openScopedDeleteReview: (table,id) => request('openScopedDeleteReview',table,id),
+      acceptScopedDeleteReview: token => call('acceptScopedDeleteReview',token),
+      acceptQuickReview: token => call('acceptQuickReview',token),
+      mealShortcutTap: token => call('mealShortcutTap',token),
+      catalogMealTap: token => call('catalogMealTap',token),
+      openQuickMealForm: locator => request('openQuickMealForm',locator),
+      openFixtureRecordEditor: (kind,date,selectionId=null) => request('openFixtureRecordEditor',kind,date,selectionId),
+      security: () => request('syncSecurity'),
+      events: () => request('syncEvents'),
+      restartEvents: () => request('syncRestartEvents'),
+      favoriteHeaderLayout: (serial,index,slot,wantsFocus) => request('favoriteHeaderLayout',serial,index,slot,wantsFocus)
+    }),
     loadFoods: async () => call('loadFoods'),
     loadExercises: async () => call('loadExercises'),
     dataPath: async () => '记录保存在 Lean 私有目录，可在「设置 → 数据备份」导出',
@@ -48,6 +89,8 @@
     pickBackup: () => request('pickBackup'),
     inspectBackup: guarded(file => request('inspectBackup',file)),
     restoreBackup: guarded(async file => {
+      if (typeof window.leanSyncBeforeRestore!=='function' || !window.leanSyncBeforeRestore())
+        return {ok:false,error:'暂时无法清除本机冲突选择，请关闭 Lean 后重试。'}
       const result = await request('restoreBackup',file)
       restored = !!result.ok
       return result

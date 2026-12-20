@@ -217,6 +217,8 @@ button.primary, button.ghost-btn, .modal-btns button {
 .entry .qty-step ~ .num:not(.c,.f,.p) { margin-inline-start:auto; }
 .meal-group .entry::before { content:""; flex:0 0 100%; order:1; height:0; }
 .entry .del { order:-1; }
+.meal-group .entry .del.delete-review { width:auto; min-width:52px; font-size:.82rem; white-space:nowrap; }
+.meal-group .entry .qty-toggle:disabled span::after { display:none; }
 .meal-group .entry .name { order:-2; }
 .entry .shot, .exercise-row .shot, .food-row .shot {
   display:inline-block; vertical-align:middle; flex:none; width:42px; height:42px;
@@ -672,6 +674,10 @@ body .field input:focus {border-color:var(--accent);}
 }
 
 
+/* Only hidden after authentic Native mounting; the instance keeps its layout
+   slot. Old title/star return verbatim when the region is clipped or unavailable. */
+#favoriteNativeSlot[data-native-mounted] > * {visibility:hidden;}
+
 /* Android v3: the visible height may shrink independently of the layout viewport. */
 .modal {
   top:var(--sheet-top,0px); bottom:auto;
@@ -752,3 +758,149 @@ body .field input:focus {border-color:var(--accent);}
   display:flex; flex-wrap:wrap; gap:5px; flex:0 0 100%; scroll-margin-bottom:100px;
 }
 .entry .qty-options button { margin:0; padding:5px; min-height:44px; }
+
+.sync-card{padding:16px}.sync-heading{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.sync-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.sync-actions button{min-height:44px}
+.sync-pair{margin-top:10px;border:1px solid var(--line,#dce7de);border-radius:12px;padding:10px}
+.sync-fields{display:block}.sync-difference{font-weight:700}
+
+/* The original save controls remain in place beside the separate Settings entry. */
+.side-foot .save-status {display:flex;align-items:center;gap:4px}
+.side-foot .save-status .btn-save {margin-right:0;margin-inline-end:0}
+#syncConflictGroup .sync-conflict-card {padding:12px}
+#syncConflictTitle {font-size:1.08rem;margin:0 0 6px}
+#syncProgress {margin:7px 0;font-weight:700;color:var(--ink)}
+#syncDraftStatus:empty {display:none}
+.sync-pair {min-inline-size:0;margin:10px 0;padding:9px}
+.sync-pair legend {font-size:.86rem;font-weight:650;padding:0 4px;max-width:100%}
+.sync-choice-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.sync-choice {box-sizing:border-box;width:100%;min-width:0;min-height:44px;display:flex;flex-direction:column;gap:4px;align-items:stretch;padding:8px;text-align:start;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line,#dce7de);border-radius:10px;background:var(--card,#fff);color:var(--ink)}
+.sync-choice[aria-checked="true"] {border-color:var(--accent,#25624b);box-shadow:inset 0 0 0 1px var(--accent,#25624b);background:var(--paper,#edf5ef);background:color-mix(in srgb,var(--accent,#25624b) 11%,var(--card,#fff))}
+.sync-choice-header {display:flex;flex-wrap:wrap;gap:2px 5px;align-items:baseline;font-size:.79rem}
+.sync-choice-selected {font-size:.7rem;font-weight:700;color:var(--accent,#25624b)}
+.sync-fields{display:grid;gap:5px}
+.sync-field-label {display:block;font-size:.72rem;color:var(--text-2)}
+.sync-field-value {display:block;font-weight:650;font-size:.86rem;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+.sync-unchanged {margin-top:7px;font-size:.76rem;color:var(--text-2)}
+.sync-unchanged summary {display:list-item;cursor:pointer;min-height:32px;padding:7px 3px}
+.sync-unchanged-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:2px 4px 5px}
+.sync-review-actions {position:static;overflow:visible}
+.sync-choice:focus-visible,.sync-unchanged summary:focus-visible,.sync-review-actions button:focus-visible {outline:2px solid var(--accent,#25624b);outline-offset:2px}
+#leanAboutDialog {width:min(92vw,34rem);max-height:82dvh;overflow:auto;border:1px solid var(--line);border-radius:18px;padding:16px;background:var(--card);color:var(--ink)}
+#leanAboutDialog h2 {font-size:1.12rem}
+#leanAboutDialog::backdrop {background:#142d2670}
+.lean-about-copy {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.83rem}
+
+/* Settings is the fifth tab. The native save action stands alone in the top bar. */
+.settings-menu.card {padding:3px 13px}
+.settings-menu button {display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:58px;padding:8px 5px;background:transparent;color:var(--ink);text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.settings-menu button:last-child {border-bottom:0}
+.settings-menu button > span:first-child {display:grid;gap:3px}
+.settings-menu strong {font-size:.96rem}
+.settings-menu small {color:var(--text-2);font-size:.79rem}
+.settings-menu button > span:last-child {color:var(--accent);font-size:1.22rem;padding-inline:5px}
+.settings-menu button:focus-visible,#settingsBack:focus-visible {outline:2px solid var(--accent);outline-offset:0;border-radius:8px}
+.settings-subhead {display:flex;align-items:center;gap:10px;margin:2px 0 12px}
+#view-settings .settings-subhead h1 {margin:0}
+#settingsBack {min-height:44px;padding:6px 11px;color:var(--accent);white-space:nowrap}
+.sync-identity {display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;gap:11px;margin-bottom:10px}
+.sync-identity img {width:52px;height:52px;object-fit:contain;background:var(--paper,#edf5ef);border:1px solid var(--line);border-radius:16px;padding:6px;box-sizing:border-box}
+.sync-identity h2 {font-size:1.08rem;margin:0 0 3px}
+.sync-identity p {font-size:.82rem;margin:0;color:var(--text-2)}
+#syncCloudState {padding:9px 10px;border-radius:10px;border:1px solid var(--line)}
+#syncConflictTotals {font-weight:650;margin:.56rem 0;color:var(--ink)}
+
+/* Isolated renderer preview; local typography and presentation only. */
+:root[data-lean-font-size="small"] {font-size:84.375%}
+:root[data-lean-font-size="large"] {font-size:106.25%}
+.brand {font-size:1.20rem}
+h1 {font-size:1.17rem}
+.hero-num span,.wn-value b {font-size:clamp(1.88rem,7.4vw,2.28rem)}
+button.primary,button.ghost-btn,.modal-btns button,.side-foot .save-status .btn-save {font-size:.84rem}
+.journal-head button {font-size:.81rem}
+@media(max-width:355px){.journal-head button {font-size:.8rem}}
+.settings-menu button {min-height:48px;padding-block:5px}
+.settings-menu strong {font-size:max(12.25px,.87rem)}
+.settings-menu small,#view-settings .sub {font-size:max(12px,.79rem)}
+.my-account.card {padding:10px 12px}
+.my-account-entry {display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:11px;width:100%;min-height:62px;padding:3px 1px;border:0;border-radius:12px;background:transparent;color:var(--ink);text-align:start}
+.my-account-entry img {display:block;width:52px;height:52px;object-fit:contain;background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:6px;box-sizing:border-box}
+.my-account-entry strong {display:block;font-size:.92rem;line-height:1.3}
+#myAccountStatus {display:block;font-size:max(12px,.81rem);line-height:1.4;margin-top:3px;color:var(--text-2)}
+.my-chevron {color:var(--accent);font-size:1.25rem;padding-inline:5px}
+.my-account button:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+#myMetricsHeading {font-size:.86rem;font-weight:650;margin:0 0 6px 1px;color:var(--text-2)}
+.my-metrics {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0 0 12px}
+.my-metric.card {margin:0;padding:13px 11px;min-height:90px}
+.my-metric dt {font-size:max(12px,.79rem);color:var(--text-2);font-weight:600}
+.my-metric dd {margin:5px 0 0;font-size:.94rem;font-weight:650;color:var(--text-2);line-height:1.35;overflow-wrap:anywhere}
+.my-metric dd.is-recorded {color:var(--ink);font-size:.98rem}
+.my-metric dd.my-metric-note {margin-top:3px;font-size:max(12px,.73rem);font-weight:500}
+.sync-conflict-link {width:100%;min-height:44px;display:grid;gap:3px;text-align:start;align-content:center;margin-top:8px;padding:7px 11px;border:1px solid var(--line);border-radius:11px;color:var(--accent);background:var(--soft)}
+.sync-conflict-link strong {font-size:.89rem}
+.sync-conflict-link small {color:var(--text-2);font-size:max(12px,.77rem)}
+.appearance-font.card {margin:0 0 14px;padding:4px 13px 6px;border:1px solid var(--line);min-inline-size:0}
+.appearance-font legend {padding-inline:5px;font-weight:650;font-size:.94rem;color:var(--ink)}
+#appearanceFontHelp {margin:2px 5px 8px;font-size:max(12px,.85rem)}
+.appearance-size {display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:5px;color:var(--ink);border-bottom:1px solid var(--line);cursor:pointer}
+.appearance-size:last-of-type {border:0}
+.appearance-size input {appearance:auto;flex:none;width:20px;height:20px;margin:0 3px 0 0;accent-color:var(--accent)}
+.appearance-size:has(:checked) {background:var(--soft);border-radius:8px}
+.appearance-size:has(:focus-visible) {outline:2px solid var(--focus);outline-offset:-2px;border-radius:8px}
+#appearanceFontStatus {margin:7px 5px 3px}
+@media(prefers-color-scheme:light){
+  :root {
+    --bg:#f1f7ef;--surface:#fbfdf9;--card:var(--surface);
+    --text:#204131;--ink:var(--text);--text-2:#365845;--text-3:#466652;
+    --line:#d5e5d7;--line-strong:#bdcfbf;--accent:#286046;--focus:#365f43;
+    --soft:#e8f3e8;--tint:#e0efde;--field-bg:#edf5ec;--field-edge:#6e8a76;
+  }
+  .nav {background:#e3f2e6}
+  .nav button:not(.active):hover {background:#dceee0}
+  .nav button.active,.nav button.active:hover {background:#d2e8d4;color:var(--text)}
+  body .nav button:focus-visible {outline-color:var(--focus)}
+  .nav button.active:focus-visible {outline-style:dashed}
+  .hero-facts .hf i,.hero-sub,.hero-num small,.ring-label i {color:var(--text-3)}
+  .ring-bg {stroke:#c5ddc8}
+  .ring-fg {stroke:#307553}
+  button.primary,.modal-btns .ok {background:#307553;border-color:#307553}
+  .my-account-entry:hover,.settings-menu button:hover {background:var(--soft)}
+  .sync-choice {background:#f5faf5;border-color:var(--field-edge)}
+  .sync-choice[aria-checked="true"] {background:#d2e8d4;border-color:var(--focus);box-shadow:inset 0 0 0 1px var(--focus)}
+  .sync-choice-selected {color:var(--text)}
+}
+
+/* Optional native age opener: low visual emphasis, full-height touch target. */
+#settingsProfile #setBudgetAge {
+  min-height:44px; min-width:44px; max-width:100%; padding:4px 2px 4px 0;
+  color:var(--accent); background:transparent; border:0; text-align:start;
+  white-space:normal; font-family:inherit; font-size:max(12px,.83rem); font-weight:600; line-height:1.45;
+}
+#settingsProfile #setBudgetAge:focus-visible { outline:2px solid var(--focus,var(--accent)); outline-offset:2px; }
+
+/* Account mode chooser: two real ledger lanes, not a cloud-restore wizard. */
+.ledger-picker {padding:0}
+.ledger-picker .sync-identity {grid-template-columns:60px minmax(0,1fr);gap:14px;padding:6px 2px;margin:0 0 14px}
+.ledger-picker .sync-identity img {width:60px;height:60px;padding:8px;border-radius:20px;background:var(--soft)}
+.ledger-picker .sync-identity p {font-size: .95rem;line-height:1.5;overflow-wrap:anywhere}
+.ledger-picker .sync-identity h2 {font-size:1.8rem;line-height:1.25;letter-spacing:-.03em;color:var(--ink)}
+.ledger-picker #syncNote {margin:0 2px 12px}
+.ledger-modes {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.ledger-mode {margin:0;padding:var(--inner);border:1px solid var(--line);border-radius:22px;background:var(--surface)}
+.ledger-mode[data-selected=true] {background:linear-gradient(115deg,var(--tint),var(--surface));border-color:var(--line-strong,var(--line))}
+.ledger-mode-title {display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap}
+.ledger-mode h3 {display:flex;align-items:center;gap:9px;margin:0;color:var(--ink);font-size:1.23rem;line-height:1.35}
+.ledger-mode h3 svg {flex:none;box-sizing:border-box;width:36px;height:36px;padding:6px;border-radius:12px;background:var(--soft);fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ledger-current {flex:none;font-size:.83rem;font-weight:650;line-height:1.35;color:var(--ink);background:var(--soft);border-radius:99px;padding:4px 9px}
+.ledger-mode .sub {margin:9px 0 0;font-size:1rem;line-height:1.6;color:var(--text-2)}
+.ledger-mode .ledger-account {margin:7px 0 0;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
+.ledger-actions {margin:16px 0 0;gap:8px;flex-wrap:wrap}
+.ledger-actions:not(:has(button:not([hidden]))) {display:none}
+.ledger-mode button:not([hidden]),#syncConflictLogin {min-height:44px;min-width:44px}
+.ledger-mode button:focus-visible,#syncConflictLogin:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.ledger-actions button:not([hidden]) {flex:1 1 auto;min-height:48px;border-radius:15px;font-size:1.04rem;font-weight:650;white-space:normal}
+.ledger-mode #syncAction {flex-basis:100%;background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.ledger-mode #syncUseLocal {background:var(--surface);border:1px solid var(--line);color:var(--accent)}
+.ledger-actions button:active {filter:brightness(.93)}
+#syncConflictLogin {margin-top:9px}

@@ -1,17 +1,19 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'">
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'; connect-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>Lean</title>
+  <title>Lean · Android</title>
   <link rel="icon" href="../assets/lean-avocado.png">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="mobile.css">
   <link rel="stylesheet" href="picker.css">
   <link rel="stylesheet" href="birthday.css">
+  <link rel="stylesheet" href="lean-account-ui.css">
 </head>
 <body>
   <div class="win-controls" id="winControls">
@@ -27,9 +29,9 @@
         <button data-view="weight"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3Z M7 8q5-4 10 0l-2 4H9z M12 12l2-3"/></svg>体重</button>
         <button data-view="feed"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2h-9l-5 3v-3q-2 0-2-2V6q0-2 2-2Z M7 9h10M7 13h6"/></svg>动态</button>
         <button data-view="stats"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>统计</button>
-        <button data-view="settings"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>设置</button>
+        <button data-view="my"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1.5a7 7 0 0 1 14 0V20"/></svg>我的</button>
       </nav>
-      <div class="side-foot">
+      <div class="side-foot" id="journalSaveRail">
         <div class="save-status">
           <button id="saveText" aria-live="polite" disabled>—</button>
           <button class="btn-save" id="saveBtn">保存</button>
@@ -38,12 +40,14 @@
     </aside>
 
     <main>
-      <header class="topbar">
+      <header class="topbar" id="journalDateRail">
         <div class="date-nav">
           <button class="arrow" id="prevDay" title="前一天">‹</button>
           <button class="date" id="dateLabel" title="点这里选月份/年份">—</button>
           <button class="arrow" id="nextDay" title="后一天">›</button>
-          <div class="datepop" id="datePop" hidden>
+        </div>
+      </header>
+      <div class="datepop" id="datePop" hidden>
             <div class="dp-head">
               <select id="dpYear"></select>
               <select id="dpMonth"></select>
@@ -51,9 +55,7 @@
             </div>
             <div class="dp-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
             <div class="dp-grid" id="dpGrid"></div>
-          </div>
-        </div>
-      </header>
+      </div>
 
       <!-- ============ 今日 ============ -->
       <section class="view active" id="view-today">
@@ -127,7 +129,7 @@
       <!-- ============ 动态 ============ -->
       <section class="view" id="view-feed">
         <div class="view-head journal-head"><h1>动态</h1>
-        <div class="actions"><button class="primary" id="newPost">＋ 发一条</button></div></div>
+        <div class="actions"><button class="ghost-btn" type="button" id="newPostLocal" hidden>本机图文</button><button class="primary" type="button" id="newPost">＋ 发一条</button></div></div>
         <div id="feedList"></div>
       </section>
       <!-- ============ 体重 ============ -->
@@ -238,11 +240,93 @@
         </div>
       </section>
 
+      <!-- ============ 我的 ============ -->
+      <section class="view" id="view-my" aria-labelledby="myHeading">
+        <h1 id="myHeading" tabindex="-1">我的</h1>
+        <p id="myCloudAreaLabel" class="sub" role="status" hidden></p>
+        <section class="card my-account" aria-label="账号">
+          <button type="button" id="myOpenAccount" class="my-account-entry" aria-controls="settingsAccount">
+            <img src="../assets/lean-avocado.png" width="52" height="52" alt="">
+            <span><strong id="myAccountIdentity">Lean 账号</strong><span id="myAccountStatus" role="status">未登录</span></span>
+            <span class="my-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" id="myConflictLink" class="sync-conflict-link" aria-controls="syncConflictGroup" hidden>
+            <strong>处理冲突 <span aria-hidden="true">›</span></strong><small id="myConflictCount"></small>
+          </button>
+        </section>
+        <h2 id="myMetricsHeading">本机资料</h2>
+        <dl class="my-metrics" aria-labelledby="myMetricsHeading">
+          <div class="card my-metric"><dt>身高</dt><dd id="myHeight">未填写</dd><dd class="my-metric-note" id="myHeightNote" hidden>与默认值相同，暂未核验</dd></div>
+          <div class="card my-metric"><dt>最近体重</dt><dd id="myWeight">未填写</dd><dd class="my-metric-note" hidden><time id="myWeightDate" hidden></time></dd></div>
+        </dl>
+        <nav class="settings-menu card" aria-label="偏好与数据">
+          <button type="button" id="myOpenSettings" aria-controls="settingsMenu"><span><strong>设置</strong><small>个人资料、目标与数据</small></span><span aria-hidden="true">›</span></button>
+        </nav>
+      </section>
+
       <!-- ============ 设置 ============ -->
-      <section class="view" id="view-settings">
-        <h1>设置</h1>
-        <nav class="settings-nav" aria-label="设置分组"><button data-group="0" aria-pressed="true">个人资料</button><button data-group="1" aria-pressed="false">预算与目标</button><button data-group="2" aria-pressed="false">食物与运动</button><button data-group="3" aria-pressed="false">数据备份</button></nav>
-        <div class="settings-group" aria-label="个人资料">
+      <section class="view" id="view-settings" aria-labelledby="settingsSubTitle">
+        <div class="settings-subhead" id="settingsSubhead">
+          <button type="button" id="settingsBack" class="ghost-btn" aria-label="返回我的"><span aria-hidden="true">‹</span> <span id="settingsBackLabel">我的</span></button>
+          <h1 id="settingsSubTitle" tabindex="-1">设置</h1>
+        </div>
+        <div id="settingsMenu">
+          <nav class="settings-menu card" aria-label="设置分项">
+            <button type="button" data-settings-open="account" aria-controls="settingsAccount"><span><strong>账号登录</strong><small id="syncMenuState">未登录</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="conflicts" aria-controls="syncConflictGroup"><span><strong>同步冲突</strong><small id="syncConflictMenuHint">登录后可查看同账号的同步冲突</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="goals" aria-controls="settingsGoals"><span><strong>个人目标</strong><small>热量、营养与目标体重</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="appearance" aria-controls="settingsAppearance"><span><strong>外观</strong><small id="appearanceFontSummary">字体大小 · 标准</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="backup" aria-controls="settingsBackup"><span><strong>数据备份</strong><small>导出、备份和恢复</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="profile" aria-controls="settingsProfile"><span><strong>个人资料</strong><small>年龄、身高与活动水平</small></span><span aria-hidden="true">›</span></button>
+            <button type="button" data-settings-open="catalog" aria-controls="settingsCatalog"><span><strong>食物与运动</strong><small>自建食物、自建运动与常吃</small></span><span aria-hidden="true">›</span></button>
+          </nav>
+        </div>
+        <div class="settings-group" id="settingsAccount" data-settings-panel="account" hidden>
+          <section id="syncPanel" class="ledger-picker" aria-labelledby="syncIdentity">
+            <header class="sync-identity">
+              <img src="../assets/lean-avocado.png" width="44" height="44" alt="">
+              <div>
+                <h2 id="syncIdentity">选择账本</h2>
+                <p id="syncStatus" role="status">当前：本机离线账本</p>
+              </div>
+            </header>
+            <p id="syncNote" class="sub" hidden></p>
+            <div class="ledger-modes">
+              <section id="syncCloudMode" class="card ledger-mode" aria-labelledby="syncCloudTitle">
+                <div class="ledger-mode-title"><h3 id="syncCloudTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 18h10a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18Z"/></svg>云端账本</h3><span id="syncCloudCurrent" class="ledger-current" hidden>当前使用</span></div>
+                <p id="syncAccountName" class="ledger-account" hidden></p>
+                <p id="syncCloudDescription" class="sub">登录后，自动读取这个账号的云端记录。</p>
+                <p class="sub" id="syncCloudState" hidden></p>
+                <p class="sub" id="syncPush" role="status" hidden></p>
+                <div class="sync-actions ledger-actions">
+                  <button type="button" class="primary" id="syncAction" hidden>登录</button>
+                  <button type="button" class="ghost-btn" id="syncCloudRetry" hidden>重新连接</button>
+                  <button type="button" class="ghost-btn" id="syncSecurity" hidden>账号与安全</button>
+                </div>
+                <button type="button" id="syncConflictLink" class="sync-conflict-link" aria-controls="syncConflictGroup" hidden><strong>处理冲突 <span aria-hidden="true">›</span></strong><small id="syncAccountConflictCount"></small></button>
+              </section>
+              <section id="syncLocalMode" class="card ledger-mode" aria-labelledby="syncLocalTitle" data-selected="true">
+                <div class="ledger-mode-title"><h3 id="syncLocalTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM11 18h2"/></svg>本机离线账本</h3><span id="syncLocalCurrent" class="ledger-current">当前使用</span></div>
+                <p id="syncLocalDescription" class="sub">记录只保存在这台手机上，不参与云同步。</p>
+                <div class="sync-actions ledger-actions">
+                  <button type="button" class="ghost-btn" id="syncUseLocal">继续离线</button>
+                  <button type="button" class="ghost-btn" id="syncLogout" hidden>退出账号</button>
+                </div>
+              </section>
+            </div>
+          </section>
+        </div>
+        <div class="settings-group" id="settingsAppearance" data-settings-panel="appearance" hidden>
+          <fieldset class="card appearance-font" aria-describedby="appearanceFontHelp">
+            <legend>字体大小</legend>
+            <p class="sub" id="appearanceFontHelp">仅保存在这台设备，不随账号同步。</p>
+            <label class="appearance-size"><span>小</span><input type="radio" name="lean-mobile-font-size" value="small"></label>
+            <label class="appearance-size"><span>标准</span><input type="radio" name="lean-mobile-font-size" value="standard" checked></label>
+            <label class="appearance-size"><span>大</span><input type="radio" name="lean-mobile-font-size" value="large"></label>
+            <p id="appearanceFontStatus" class="sub" role="status" hidden></p>
+          </fieldset>
+        </div>
+        <div class="settings-group" id="settingsProfile" data-settings-panel="profile" aria-label="个人资料" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="field"><label>性别</label>
             <select id="sSex"><option value="male">男</option><option value="female">女</option></select></div>
@@ -254,7 +338,8 @@
             </button>
           </div>
           <div class="field">
-            <div><label for="sAge">年龄</label><div id="birthAuto" class="sub" hidden>按生日自动计算</div></div>
+            <div><label for="sAge">年龄</label><div id="birthAuto" class="sub" hidden>按生日自动计算</div>
+              <button type="button" id="setBudgetAge" aria-describedby="birthAuto" hidden>设置计算用年龄</button></div>
             <input id="sAge" type="number">
           </div>
           <div class="field"><label>身高</label><input id="sHeight" type="number"></div>
@@ -269,7 +354,7 @@
           </div>
         </div>
         </div>
-        <div class="settings-group" aria-label="预算与目标" hidden>
+        <div class="settings-group" id="settingsGoals" data-settings-panel="goals" aria-label="个人目标" hidden>
         <div class="card">
           <div class="card-head"><span>消耗与目标</span><b id="tdeeNote">—</b></div>
           <p class="goal-context">调整从今天生效，过去的目标不变。补记运动按当日比例抵扣。</p>
@@ -307,7 +392,7 @@
           <div class="field"><button class="ghost-btn" id="resetAuto">按公式重算</button></div>
         </div>
         </div>
-        <div class="settings-group" aria-label="食物与运动" hidden>
+        <div class="settings-group" id="settingsCatalog" data-settings-panel="catalog" aria-label="食物与运动" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="card-head" style="padding-top:14px">
             <span>我的食物</span>
@@ -330,7 +415,7 @@
           <div id="favList"></div>
         </div>
         </div>
-        <div class="settings-group backup-panel" aria-label="数据备份" hidden>
+        <div class="settings-group backup-panel" id="settingsBackup" data-settings-panel="backup" aria-label="数据备份" hidden>
           <div class="card">
             <div class="field backup-main">
               <div><label>完整备份</label>
@@ -362,29 +447,87 @@
               <button type="button" class="ghost-btn" id="chooseBackupDir" aria-describedby="backupDirNote">选择</button>
             </div>
             <div class="field">
-              <div><label>数据文件位置</label><div class="sub">了解记录存放在哪里</div></div>
+              <div><label>数据文件位置</label><div class="sub" id="dataLocation" role="status">了解记录存放在哪里</div></div>
               <button type="button" class="ghost-btn" id="openData">查看</button>
             </div>
             <div class="field">
-              <div><label>本地记录</label><div class="sub">数据保存在手机内，卸载前请先备份到应用外。Lean 1.5.17 · Android 公开版</div></div>
+              <div><label>本地记录</label><div class="sub">数据保存在手机内，卸载前请先备份到应用外。Lean 1.5.26 · Android</div></div>
               <button type="button" class="ghost-btn" id="aboutLean">许可与来源</button>
             </div>
           </div>
+        </div>
+        <div id="syncConflictGroup" class="settings-group" data-settings-panel="conflicts" aria-label="同步冲突" hidden>
+          <section class="card sync-conflict-card" aria-labelledby="settingsSubTitle">
+            <p id="syncConflictNote" class="sub" role="status">登录云端账本后，可以查看同一账号的同步冲突。</p>
+            <button type="button" class="primary" id="syncConflictLogin" hidden>登录</button>
+            <p id="syncConflictTotals" role="status" hidden></p>
+            <p id="syncProgress" role="status" hidden></p>
+            <div id="syncChoices" hidden></div>
+            <p id="syncDraftStatus" class="sub" role="status" aria-live="polite"></p>
+            <div class="sync-actions sync-review-actions">
+              <button type="button" class="ghost-btn" id="syncCancel" hidden>重新核对</button>
+              <button type="button" class="ghost-btn" id="syncSaveDraft" hidden>保存进度</button>
+              <button type="button" class="primary" id="syncApply" hidden disabled>应用选择并继续同步</button>
+            </div>
+          </section>
         </div>
       </section>
     </main>
   </div>
 
+  <dialog id="leanAboutDialog" aria-labelledby="leanAboutTitle">
+    <h2 id="leanAboutTitle">Lean · 1.5.26 Android</h2>
+    <p class="sub">记录保存在当前手机的应用私有目录，备份与导出使用系统文件选择器。</p>
+    <pre class="lean-about-copy"># 数据、来源与第三方组件
+
+Lean 程序源码及项目文档使用 [MIT 许可证](LICENSE)。MIT 许可不扩展至第三方数据、商标或运行时组件。
+
+## 随附参考数据
+
+- `data/foods.json` 收录 2,526 项内置食物。两端使用同一数据文件。它不含用户在应用内添加的食物、日志、照片或备份。
+- 条目的 `src` 标注来源或估算方法；已有的来源链接保留在 `url` 或 `weightUrl`。数据涉及《中国食物成分表》第 6 版、包装标签、品牌资料、第三方资料及配方估算，相关第三方内容不因随附于本项目而重新授权。再分发前请核对原来源条款。
+- 「估算」「约值」「待核」等标记不表示官方检测值。品牌名称用于辨识食物，不代表品牌参与、认可或合作。
+- `data/exercises.json` 收录 34 项运动强度参考。饮食与运动数值仅供记录参考，实际数值随份量、配方与运动强度变化。
+
+## 运行环境
+
+Electron、Chromium 及其依赖遵循各自的许可证。Windows 构建保留运行时自带的 `LICENSE` 和 `LICENSES.chromium.html`，Lean 的许可证随应用安装。Android 安装包内附同一份 Lean 许可证与来源说明。
+
+MIT License
+
+Copyright (c) 2026 Lean contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre>
+    <button type="button" class="ghost-btn" id="leanAboutClose">关闭</button>
+  </dialog>
+
   <!-- ============ 添加食物 ============ -->
   <div class="modal" id="postModal">
     <div class="modal-card" style="width:520px">
-      <div class="modal-head"><b>发动态</b><button class="close" id="postClose">×</button></div>
+      <div class="modal-head"><b>本机动态</b><button class="close" id="postClose">×</button></div>
       <div class="compose">
         <textarea id="postText" rows="4" placeholder="今天想记点什么？"></textarea>
         <div class="compose-foot">
           <label class="filebtn">选择图片<input type="file" id="postFile" accept="image/*" hidden></label>
           <span class="hint" id="postMeta"></span>
-          <button class="primary" id="postSend">发布</button>
+          <button class="primary" type="button" id="postSend">保存到本机</button>
         </div>
         <div class="post-preview" id="postPreview"></div>
       </div>
@@ -440,7 +583,7 @@
       <div id="paneDetail" style="display:none">
         <div class="detail">
           <div class="sheet-fields">
-            <div class="detail-head">
+            <div class="detail-head" id="favoriteNativeSlot">
               <h3 id="dName">—</h3>
               <button class="star" id="favToggle" title="加入常吃">☆</button>
             </div>
@@ -650,7 +793,8 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="toast" id="toastError" role="alert"></div>
   <input type="file" id="photoPick" accept="image/png,image/jpeg,image/webp" style="display:none">
   <div class="lightbox" id="lightbox" style="display:none"><img id="lightboxImg" alt=""></div>
 
@@ -695,6 +839,9 @@
   </dialog>
   <script src="birthday.js"></script>
   <script src="goals.js"></script>
+  <script src="lean-sync-core.js"></script>
+  <script src="lean-account-ui.js"></script>
+  <script src="account.js"></script>
   <script src="app.js"></script>
   <script src="mobile.js"></script>
 </body>

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.lean.journal" android:versionCode="1051701" android:versionName="1.5.17-mobile.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.lean.journal" android:versionCode="1053701" android:versionName="1.5.37-mobile">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
-    <application android:label="Lean" android:icon="@mipmap/ic_launcher" android:theme="@style/LeanTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:extractNativeLibs="false">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <application android:label="Lean" android:debuggable="false" android:icon="@mipmap/ic_launcher" android:theme="@style/LeanTheme" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/no_automatic_backup" android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:extractNativeLibs="false">
+        <meta-data android:name="cn.lean.journal.FORMAL_SYNC_PROFILE_VERIFIED" android:value="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

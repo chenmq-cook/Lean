@@ -1,0 +1,36 @@
+.settings-nav { max-width:100%; flex-wrap:wrap; }
+.lean-account [hidden] { display:none !important; }
+.lean-account .account-title, .lean-account .account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.lean-account .account-title { justify-content:space-between; }
+.lean-account h2 { color:var(--accent); font-size:17px; font-weight:650; }
+.lean-account h3 { font-size:15px; font-weight:600; margin-bottom:8px; }
+.lean-account .status-dot { background:#e9f2e5; color:#2b6146; padding:5px 11px; font-size:13px; border-radius:99px; }
+.lean-account .status-dot::before { content:""; display:inline-block; width:7px; height:7px; background:currentColor; border-radius:50%; margin-right:7px; vertical-align:2px; }
+.lean-account p { font-size:14px; line-height:1.7; margin-top:8px; color:var(--text-2); max-width:48em; }
+.lean-account .account-actions { margin-top:14px; }
+.lean-account .account-compare { margin-top:18px; padding:18px; background:#f2f6ee; border-radius:14px; }
+.lean-account .account-message:not(:empty) { margin-top:14px; padding-top:12px; border-top:1px solid var(--line); color:var(--accent); }
+.lean-account .account-message[data-warning="yes"] { color:#994819; }
+.lean-account button:disabled { opacity:0.56; cursor:default; }
+.lean-account fieldset { min-width:0; border:0; margin:14px 0; }
+.lean-account legend { font-weight:600; font-size:14px; color:var(--text); }
+.lean-account .pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
+.lean-account .version { padding:12px; border-radius:12px; border:1px solid #d2dfcd; background:var(--surface); cursor:pointer; min-width:0; }
+.lean-account .version:has(input:checked) { outline:2px solid var(--accent); background:#e8f3df; }
+.lean-account .version input { margin-right:7px; accent-color:var(--accent); }
+.lean-account .version span { display:block; margin:6px 0 0; font-size:13px; line-height:1.55; overflow-wrap:anywhere; color:var(--text); }
+#syncBadge { display:block; text-align:left; color:#dcecd7; }
+#syncBadge[hidden] { display:none; }
+
+.lean-account .account-form { display:grid; grid-template-columns:7em minmax(10em,24em); align-items:center; gap:10px; margin-top:18px; }
+.lean-account .account-form input { width:100%; min-width:0; padding:9px 12px; font:inherit; color:var(--text); background:var(--surface); border:1px solid #d2dfcd; border-radius:10px; }
+.lean-account .account-form input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.lean-account .account-form .account-actions { grid-column:1 / -1; margin-top:3px; }
+
+.lean-account .sync-device { display:flex; gap:12px; justify-content:space-between; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+.lean-account .sync-device strong { display:block; word-break:break-word; font-weight:600; font-size:14px; }
+.lean-account .sync-device small { display:block; color:var(--text-2); margin-top:5px; font-size:13px; }
+.lean-account .sync-device button { white-space:nowrap; font-size:13px; }
+.lean-account .sync-device button[data-confirm=yes] { color:#a04320; background:#fff5eb; border-color:#efceb9; }
+
+#pickRestore, .field:has(#backupNow), .field:has(#chooseBackupDir), .card-head:has(#backupStatus), [data-gpt-open], [data-gpt-stats] {display:none!important}

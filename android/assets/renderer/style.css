@@ -868,6 +868,8 @@ button.ghost-btn:hover { border-color: #d0d0d6; }
   color: #fff; border-radius: 8px; padding: 4px 10px;
   font-size: 12px; font-family: inherit; cursor: pointer;
 }
+#toast.on + #toastError { top: calc(16px + env(safe-area-inset-top, 0px)); bottom: auto; }
+#toast:not(.on) .toast-act { display: none; }
 .toast .toast-act:hover { background: rgba(255, 255, 255, .12); }
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: none; transform: translate(-50%, 0); }

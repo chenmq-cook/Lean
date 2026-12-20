@@ -868,6 +868,8 @@ button.ghost-btn:hover { border-color: #d0d0d6; }
   color: #fff; border-radius: 8px; padding: 4px 10px;
   font-size: 12px; font-family: inherit; cursor: pointer;
 }
+#toast.on + #toastError { top: calc(16px + env(safe-area-inset-top, 0px)); bottom: auto; }
+#toast:not(.on) .toast-act { display: none; }
 .toast .toast-act:hover { background: rgba(255, 255, 255, .12); }
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: none; transform: translate(-50%, 0); }
@@ -1016,25 +1018,13 @@ button:disabled { cursor: default; opacity: .5; }
 }
 
 
-/* ==== 无边框窗口（frameless）：拖拽区 + 右上角窗口按钮，仿豆包式融入顶栏 ==== */
-.topbar { -webkit-app-region: drag; padding-right: 150px; }
-.topbar button, .topbar select, .topbar input, .topbar .datepop { -webkit-app-region: no-drag; }
-.brand { -webkit-app-region: drag; }
-.win-controls { position: fixed; top: 0; right: 0; height: 38px; display: flex; align-items: stretch; z-index: 1000; -webkit-app-region: no-drag; }
-.win-btn { width: 46px; height: 38px; border: 0; background: transparent; color: #3c4043; display: grid; place-items: center; cursor: pointer; padding: 0; border-radius: 0; }
-.win-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; }
-.win-btn:hover { background: rgba(0, 0, 0, .06); }
-.win-btn:active { background: rgba(0, 0, 0, .1); }
-.win-close:hover { background: #e81123; color: #fff; }
-.win-close:active { background: #c50f1f; color: #fff; }
-
 /* 导航和常用操作 */
 .line-icon { width:19px; height:19px; flex:none; stroke:currentColor; fill:none; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
 .nav button { display:flex; gap:12px; align-items:center; }
 .nav button svg { pointer-events:none; }
-.save-status #saveText { padding:4px; border:0; background:none; opacity:1; -webkit-app-region:no-drag; }
+.save-status #saveText { padding:4px; border:0; background:none; opacity:1; }
 .save-status #saveText.err { color:var(--red); text-decoration:underline; cursor:pointer; }
-.recovery-panel h1 { -webkit-app-region:drag; font-size:21px; margin:0 0 14px; }
+.recovery-panel h1 { font-size:21px; margin:0 0 14px; }
 .recovery-panel { max-height:76vh; overflow:auto; }
 .recovery-actions { display:flex; gap:10px; flex-wrap:wrap; }
 #recoveryLocation { font-size:12px; color:var(--text-2); border-radius:9px; background:#edf2e9; padding:12px; margin:0 0 18px; overflow-wrap:anywhere; user-select:text; }

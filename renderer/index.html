@@ -8,37 +8,45 @@
   <link rel="icon" href="../assets/lean-avocado.png">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="gpt.css">
+  <link rel="stylesheet" href="account.css">
+  <link rel="stylesheet" href="conflict-ui.css">
+  <link rel="stylesheet" href="lean-account-ui.css">
+  <link rel="stylesheet" href="settings-presentation.css">
+  <script src="settings-presentation.js"></script>
 </head>
 <body>
-  <div class="win-controls" id="winControls">
-    <button class="win-btn" id="winMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 16 16"><path d="M3 8h10" /></svg></button>
-    <button class="win-btn" id="winMax" title="最大化" aria-label="最大化"><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" /></svg></button>
-    <button class="win-btn win-close" id="winClose" title="关闭" aria-label="关闭"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
-  </div>
   <div class="app">
     <aside class="sidebar">
       <div class="brand"><img src="../assets/lean-avocado.png" width="36" height="36" alt="">Lean<span>饮食与运动手记</span></div>
       <nav class="nav">
-        <button class="active" data-view="today"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 5h14v16H5z M9 3v4m6-4v4M8 11h8m-8 5h5"/></svg>今日</button>
+        <button class="active" data-view="today" aria-current="page"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 5h14v16H5z M9 3v4m6-4v4M8 11h8m-8 5h5"/></svg>今日</button>
         <button data-view="weight"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3Z M7 8q5-4 10 0l-2 4H9z M12 12l2-3"/></svg>体重</button>
         <button data-view="feed"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2h-9l-5 3v-3q-2 0-2-2V6q0-2 2-2Z M7 9h10M7 13h6"/></svg>动态</button>
         <button data-view="stats"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>统计</button>
-        <button data-view="settings"><svg aria-hidden="true" class="line-icon" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>设置</button>
+        <button id="settingsBtn" type="button" data-view="settings" aria-controls="view-settings"><svg class="line-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 2.5 2.2 1.3 2.6-.6 2 3.5-1.8 1.9v2.7l1.8 1.9-2 3.5-2.6-.6-2.2 1.3L14 23h-4l-.7-2.6-2.2-1.3-2.6.6-2-3.5 1.8-1.9v-2.7L2.5 9.7l2-3.5 2.6.6 2.2-1.3L10 3z" transform="translate(1.1 .1) scale(.91)"/></svg>设置</button>
       </nav>
+      <button type="button" id="syncAttention" aria-controls="syncConflictPage" hidden></button>
       <button type="button" class="lg-launch" data-gpt-open hidden>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 13C3 7 8 4 18 4c0 11-4 15-11 14M3 20l9-10m4 7 2 1 1 3 1-3 2-1-2-1-1-3-1 3Z"/></svg>GPT 助手
       </button>
       <div class="side-foot">
         <button class="ghost" id="openData">数据文件位置</button>
+        <output id="dataLocation" aria-live="polite"></output>
       </div>
     </aside>
 
     <main>
-      <header class="topbar">
+      <header class="topbar" id="journalToolbar">
         <div class="date-nav">
           <button class="arrow" id="prevDay" title="前一天">‹</button>
           <button class="date" id="dateLabel" title="点这里选月份/年份">—</button>
           <button class="arrow" id="nextDay" title="后一天">›</button>
+        </div>
+        <div class="save-status">
+          <button id="saveText" aria-live="polite" disabled>—</button>
+          <button class="btn-save" id="saveBtn">保存</button>
+        </div>
+      </header>
           <div class="datepop" id="datePop" hidden>
             <div class="dp-head">
               <select id="dpYear"></select>
@@ -48,12 +56,6 @@
             <div class="dp-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
             <div class="dp-grid" id="dpGrid"></div>
           </div>
-        </div>
-        <div class="save-status">
-          <button id="saveText" aria-live="polite" disabled>—</button>
-          <button class="btn-save" id="saveBtn">保存</button>
-        </div>
-      </header>
 
       <!-- ============ 今日 ============ -->
       <section class="view active" id="view-today">
@@ -240,9 +242,31 @@
 
       <!-- ============ 设置 ============ -->
       <section class="view" id="view-settings">
-        <h1>设置</h1>
-        <nav class="settings-nav" aria-label="设置分组"><button data-group="0" aria-pressed="true">个人资料</button><button data-group="1" aria-pressed="false">预算与目标</button><button data-group="2" aria-pressed="false">食物与运动</button><button data-group="3" aria-pressed="false">数据备份</button></nav>
-        <div class="settings-group" aria-label="个人资料">
+        <header class="settings-head" id="settingsHeading"><h1 id="settingsTitle">设置</h1></header>
+        <nav class="settings-nav lean-settings-menu" id="settingsMenu" aria-label="设置菜单">
+          <section class="lean-settings-list" aria-labelledby="settingsSyncGroup">
+            <h2 id="settingsSyncGroup">账号与同步</h2>
+            <div class="lean-settings-rows">
+              <button type="button" id="accountNav" data-group="5" aria-pressed="false" aria-controls="accountSettingsPage"><span class="settings-row-label">账号登录</span><span class="settings-row-status" id="syncAccountMenuState"></span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+              <button type="button" id="conflictNav" data-group="4" aria-pressed="false" aria-controls="syncConflictPage"><span class="settings-row-label">同步冲突</span><span class="settings-row-status" id="syncConflictMenuState"></span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+            </div>
+          </section>
+          <section class="lean-settings-list" aria-labelledby="settingsLocalGroup">
+            <h2 id="settingsLocalGroup">本机设置</h2>
+            <div class="lean-settings-rows">
+              <button type="button" id="appearanceNav" data-group="6" aria-pressed="false" aria-controls="appearanceSettingsPage"><span class="settings-row-label">外观</span><span class="settings-row-status" id="settingsFontSummary">标准</span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+              <button type="button" data-group="1" aria-pressed="false" aria-controls="goalsSettingsPage"><span class="settings-row-label">个人目标</span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+              <button type="button" data-group="3" aria-pressed="false" aria-controls="backupSettingsPage"><span class="settings-row-label">数据备份</span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+              <button type="button" data-group="0" aria-pressed="false" aria-controls="profileSettingsPage"><span class="settings-row-label">个人资料</span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+              <button type="button" data-group="2" aria-pressed="false" aria-controls="catalogSettingsPage"><span class="settings-row-label">食物与运动</span><span class="settings-row-arrow" aria-hidden="true">›</span></button>
+            </div>
+          </section>
+        </nav>
+        <header class="settings-subhead" id="settingsSubhead" hidden>
+          <button id="settingsBack" class="ghost-btn" type="button">‹ 返回设置</button>
+          <h1 id="settingsGroupTitle" tabindex="-1"></h1>
+        </header>
+        <div class="settings-group" id="profileSettingsPage" data-settings-group="0" aria-labelledby="settingsGroupTitle" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="field"><label>性别</label>
             <select id="sSex"><option value="male">男</option><option value="female">女</option></select></div>
@@ -259,7 +283,7 @@
           </div>
         </div>
         </div>
-        <div class="settings-group" aria-label="预算与目标" hidden>
+        <div class="settings-group" id="goalsSettingsPage" data-settings-group="1" aria-labelledby="settingsGroupTitle" hidden>
         <div class="card">
           <div class="card-head"><span>消耗与目标</span><b id="tdeeNote">—</b></div>
           <p class="goal-context">调整从今天生效，过去的目标不变。补记运动按当日比例抵扣。</p>
@@ -297,7 +321,7 @@
           <div class="field"><button class="ghost-btn" id="resetAuto">按公式重算</button></div>
         </div>
         </div>
-        <div class="settings-group" aria-label="食物与运动" hidden>
+        <div class="settings-group" id="catalogSettingsPage" data-settings-group="2" aria-labelledby="settingsGroupTitle" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="card-head" style="padding-top:14px">
             <span>我的食物</span>
@@ -320,7 +344,7 @@
           <div id="favList"></div>
         </div>
         </div>
-        <div class="settings-group" aria-label="数据备份" hidden>
+        <div class="settings-group" id="backupSettingsPage" data-settings-group="3" aria-labelledby="settingsGroupTitle" hidden>
         <div class="card" style="padding:4px 20px">
           <div class="field">
             <div><label>完整备份（含照片）</label><div class="sub">包含记录、个人资料和关联照片，可在手机或电脑上恢复。</div></div>
@@ -353,6 +377,103 @@
           </div>
         </div>
         </div>
+        <section class="settings-group sync-conflicts" id="syncConflictPage" data-settings-group="4" aria-labelledby="settingsGroupTitle" hidden>
+          <section id="syncSettingsOutbox" aria-labelledby="syncSettingsHeading" hidden>
+            <h2 id="syncSettingsHeading">设置草稿</h2>
+            <p id="syncSettingsDraftStatus" role="status" aria-live="polite"></p>
+            <p id="syncSettingsReadbackStatus" role="status" aria-live="polite" hidden></p>
+            <div class="settings-review-actions">
+              <button class="primary" type="button" id="syncSettingsRecheck" hidden>核对设置</button>
+              <button class="conflict-quiet" type="button" id="syncSettingsArchive" hidden>保留草稿</button>
+            </div>
+          </section>
+          <section id="syncRecordReview" aria-label="记录冲突">
+            <div class="conflict-intro">
+              <h2 id="syncHeading">记录冲突</h2>
+              <button type="button" class="ghost-btn" id="syncConflictCheck">核对记录</button>
+            </div>
+            <p id="syncRule">全部选完后，点击「应用选择」才会合并。</p>
+            <div id="syncGrid" class="conflict-grid"></div>
+            <div id="syncConflictActions" class="conflict-actions" hidden>
+              <output id="syncConflictProgress" role="status" aria-live="polite">已选 0/0</output>
+              <div class="conflict-controls">
+                <button type="button" class="ghost-btn" id="syncDraftSave" disabled>保存草稿</button>
+                <button type="button" class="primary" id="syncConflictApply" disabled>应用选择</button>
+              </div>
+            </div>
+            <p id="syncConflictNote" class="account-message" role="status" aria-live="polite">尚未核验。请先在「设置 → 账号登录」登录，再重新核对。</p>
+          </section>
+        </section>
+        <section class="settings-group" id="accountSettingsPage" data-settings-group="5" aria-labelledby="settingsGroupTitle" hidden>
+        <div class="lean-account" data-lean-account-panel>
+          <div data-lean-account-card class="card">
+            <div class="account-title"><span class="settings-account-heading"><img alt="" src="../assets/lean-avocado.png" width="44" height="44"><h2 data-lean-account-heading>账号与同步</h2></span><span class="status-dot" id="syncState">仅本机</span></div>
+            <span id="syncBadge" aria-hidden="true" hidden>同步</span>
+            <button id="syncRepairConflicts" class="ghost-btn sync-repair-link" type="button" aria-controls="syncConflictPage" hidden>处理冲突 <span aria-hidden="true">›</span></button>
+            <p id="syncHint" data-lean-account-intro>记录保存在这台电脑上，不用登录也能使用。在线同步尚未开放。</p>
+            <div class="account-actions" id="syncLogin" hidden>
+              <button class="primary" id="syncA">登录测试账号 A</button>
+              <button class="ghost-btn" id="syncB">登录测试账号 B</button>
+            </div>
+            <form class="account-form" id="syncAuth" data-lean-account-form autocomplete="off" hidden>
+              <label for="syncUsername">账号</label><input id="syncUsername" data-lean-account-input aria-describedby="syncNote" autocomplete="username" maxlength="64" required>
+              <label for="syncPassword">密码</label><input id="syncPassword" data-lean-account-input aria-describedby="syncNote" placeholder="至少 8 位" type="password" autocomplete="off" maxlength="1024" required>
+              <label id="syncDeviceLabel" for="syncDevice">设备名称</label><input id="syncDevice" data-lean-account-input aria-describedby="syncNote" value="Windows 电脑" maxlength="80" required>
+              <label id="syncInviteLabel" for="syncInvite" hidden>邀请码</label><input id="syncInvite" autocomplete="off" maxlength="256" hidden>
+              <div class="account-actions">
+                <button class="primary" data-lean-account-action="primary" type="submit" id="syncSubmit">登录并开启同步</button>
+                <button class="ghost-btn" type="button" id="syncMode" hidden>不开放注册</button>
+              </div>
+            </form>
+            <section class="account-compare" id="syncClaimPanel" hidden>
+              <h3>确认本机账本归属</h3>
+              <p id="syncClaimText">确认前不会上传或开启推送。原记录会先在本机备份。</p>
+              <div class="account-actions"><button type="button" class="primary" id="syncClaim">确认并继续同步</button>
+              <button type="button" class="ghost-btn" id="syncDecline">暂不关联</button></div>
+            </section>
+            <div class="account-actions" id="syncControls" hidden>
+              <button class="primary" id="syncCheck">立即同步</button>
+              <button class="ghost-btn" id="syncDevices" aria-controls="syncDevicePanel" aria-expanded="false" hidden>登录设备</button>
+              <button class="ghost-btn" id="syncLogout">退出登录</button>
+            </div>
+            <section class="account-compare" id="syncDevicePanel" hidden>
+              <h3>登录设备</h3>
+              <div id="syncDeviceRows"></div>
+              <p>移除登录权限不会删除那台设备上的本地记录。</p>
+            </section>
+            <p class="sub" id="syncCapability">密码恢复和修改须由账号服务明确支持。</p>
+            <button class="ghost-btn" id="syncCapabilities" type="button" hidden>查看密码功能</button>
+            <form class="account-form" id="syncRecovery" autocomplete="off" hidden>
+              <label for="syncRecoveryName">账号</label><input id="syncRecoveryName" data-lean-account-input aria-describedby="syncNote" autocomplete="off" maxlength="64" required>
+              <button class="ghost-btn" type="submit">申请恢复</button>
+            </form>
+            <form class="account-form" id="syncReset" autocomplete="off" hidden>
+              <label for="syncResetToken">恢复码</label><input id="syncResetToken" data-lean-account-input aria-describedby="syncNote" type="password" autocomplete="off" required>
+              <label for="syncResetPassword">新密码</label><input id="syncResetPassword" data-lean-account-input aria-describedby="syncNote" type="password" autocomplete="off" required>
+              <button class="ghost-btn" type="submit">重设密码</button>
+            </form>
+            <form class="account-form" id="syncChange" autocomplete="off" hidden>
+              <label for="syncCurrentPassword">当前密码</label><input id="syncCurrentPassword" data-lean-account-input aria-describedby="syncNote" type="password" autocomplete="off" required>
+              <label for="syncNewPassword">新密码</label><input id="syncNewPassword" data-lean-account-input aria-describedby="syncNote" type="password" autocomplete="off" required>
+              <button class="ghost-btn" type="submit">修改密码</button>
+            </form>
+            <p id="syncPushState" role="status" aria-live="polite" hidden></p>
+            <p class="account-message" id="syncNote" data-lean-account-error role="status" aria-live="polite"></p>
+          </div>
+        </div>
+        </section>
+        <section class="settings-group" id="appearanceSettingsPage" data-settings-group="6" aria-labelledby="settingsGroupTitle" hidden>
+          <fieldset id="fontSizeOptions" class="font-size-options" aria-describedby="fontSizeHelp">
+            <legend>字体大小</legend>
+            <p id="fontSizeHelp">立即生效，仅在这台电脑上保存，不随账号同步。</p>
+            <div class="font-size-choices">
+              <label><input type="radio" name="lean-font-size" value="small"><span>小</span></label>
+              <label><input type="radio" name="lean-font-size" value="standard" checked><span>标准</span></label>
+              <label><input type="radio" name="lean-font-size" value="large"><span>大</span></label>
+            </div>
+            <p id="fontSizePersistence" class="font-size-warning" role="status" aria-live="polite"></p>
+          </fieldset>
+        </section>
       </section>
     </main>
   </div>
@@ -631,15 +752,21 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="toast" id="toastError" role="alert"></div>
   <input type="file" id="photoPick" accept="image/png,image/jpeg,image/webp" style="display:none">
   <div class="lightbox" id="lightbox" style="display:none"><img id="lightboxImg" alt=""></div>
 
   <script src="tips.js"></script>
+  
+  
+  <script src="goals.js"></script>
   <script src="gpt-summary.js"></script>
   <script src="gpt.js"></script>
-  <script src="goals.js"></script>
+  <script src="lean-account-ui.js"></script>
+  <script src="conflict-ui.js"></script>
+  <script src="account.js"></script>
+  <script src="settings-ui-dev.js"></script>
   <script src="app.js"></script>
-  <script src="winctl.js"></script>
 </body>
 </html>
